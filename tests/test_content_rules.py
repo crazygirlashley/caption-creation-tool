@@ -54,6 +54,14 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(cr.blocked_reason(far))
         self.assertIsNotNone(cr.blocked_reason("her kids watched while they had sex"))
 
+    def test_teen_comparison_about_an_adult(self):
+        self.assertIsNone(cr.blocked_reason("She blushed like a teenage girl while he fucked her."))
+        self.assertIsNone(cr.blocked_reason("I was horny as a teenager, my tits aching."))
+        # Anyone actually a teen is still refused.
+        self.assertIsNotNone(cr.blocked_reason("He fucked a teenage girl."))
+        self.assertIsNotNone(cr.blocked_reason("like a teen who was fucking him"))
+        self.assertIsNotNone(cr.blocked_reason("When I was a teenager we had sex."))
+
     def test_apostrophe_tween_means_between(self):
         self.assertIsNone(cr.blocked_reason("'tween her legs, he kept fucking her"))
         self.assertIsNone(cr.blocked_reason("’tween her thighs, fucking"))

@@ -72,6 +72,16 @@ _AGE = re.compile(
 # The apostrophe of "'tween" (= between), which isn't a child.
 _BETWEEN = re.compile(r"['\u2018\u2019](?=tween\b)", re.I)
 
+# A comparison about an adult ("blushing like a teenage girl", "horny as a
+# teenager"): the teen isn't anyone in the story. Only these forms — any
+# other teen near sexual content is still refused.
+_TEEN_SIMILE = re.compile(
+    r"\b(?:like|as)\s+(?:an?\s+)?(?:(?:horny|giddy|nervous|lovesick|awkward|hormonal|"
+    r"excited|embarrassed|blushing|giggling|love-?struck)\s+)?"
+    r"(?:teenager|teen|teenage\s+(?:girl|boy|kid))\b"
+    r"(?!\s+(?:who|that|with|in|on|at|under|between)\b)",
+    re.I)
+
 # Sexual or erotic content.
 _SEXUAL = _words((
     "sex", "sexy", "sexual", "sexually", "erotic", "erotica", "porn", "porno",
@@ -149,6 +159,8 @@ def blocked_reason(text: str, minor_context: bool = False) -> Optional[str]:
     # isn't the word "tween" (same length, so the distances hold). A plain
     # "tween" still counts.
     text = _BETWEEN.sub("b", text)
+    # Blank out the comparison (same length, so the distances hold).
+    text = _TEEN_SIMILE.sub(lambda m: "x" * len(m.group(0)), text)
     for minor in list(_MINOR.finditer(text)) + list(_AGE.finditer(text)):
         for s in sexual:
             if abs(s.start() - minor.start()) <= _NEAR:
