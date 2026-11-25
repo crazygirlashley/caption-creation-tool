@@ -219,6 +219,13 @@ def _app_version() -> str:
     return "0"
 
 
+def _da_description(source_url: str, story: str) -> str:
+    """The DeviantArt description: where the picture came from (no link
+    means it was AI generated — editable before sending), then the story."""
+    return (f"Image Source: {(source_url or '').strip() or 'AI generated'}\n\n"
+            f"Transcript:\n{(story or '').strip()}")
+
+
 def _title_matches_text(matches: list, limit: int = 5) -> str:
     """Archive matches as lines: "• Twins (TG Caption) — 2021-01-14"."""
     lines = []
@@ -249,6 +256,12 @@ _WHATS_NEW = {
              "it's stopped and taken back instead of filling your caption"),
             ("Plain voice", "stories default to the plain, smutty voice of typical TG captions; "
              "pick Steamy romance or Literary under Style"),
+        ]),
+        ("DeviantArt", [
+            ("Suggest tags", "Send to DA can have your AI pick tags for the story from the "
+             "ones TG caption posts on DeviantArt use most"),
+            ("Description", "starts as \"Image Source: <link>\" (or \"AI generated\"), then "
+             "\"Transcript:\" and the story"),
         ]),
         ("Titles", [
             ("Title Archive", "File → Title Archive keeps every story title you've used. "
@@ -11922,7 +11935,46 @@ class CaptionApp:
         ttk.Label(dlg, text="Tags (separate with commas or spaces):",
                   padding=(12, 0, 12, 2)).pack(anchor="w")
         tags_var = tk.StringVar(value=getattr(self, "_da_last_tags", ""))
-        ttk.Entry(dlg, textvariable=tags_var, width=52).pack(padx=12, pady=(0, 8), fill="x")
+        tags_row = ttk.Frame(dlg)
+        tags_row.pack(padx=12, pady=(0, 8), fill="x")
+        ttk.Entry(tags_row, textvariable=tags_var, width=40).pack(side="left", fill="x",
+                                                                 expand=True)
+        suggest_btn = ttk.Button(tags_row, text="✨ Suggest tags", style="Small.TButton")
+        suggest_btn.pack(side="left", padx=(6, 0))
+        tooltip(suggest_btn, "Your AI picks tags for this story from the ones TG caption "
+                             "posts on DeviantArt use most (read from DeviantArt, refreshed "
+                             "weekly).")
+
+        def _suggest_tags() -> None:
+            story = desc_box.get("1.0", "end-1c")
+            story = story.split("Transcript:", 1)[-1]
+            title = title_entry.get().strip()
+            suggest_btn.config(state="disabled", text="Suggesting…")
+
+            def _work() -> None:
+                try:
+                    client_id = da_client.load_client_id()
+                    token = da_client.da_ensure_silent_token(client_id)
+                    common = da_client.da_common_tags(token)
+                    tags = ai_writer.suggest_tags(story, common, ai_writer.load_settings(),
+                                                  title=title)
+                    result, err = " ".join(tags), None
+                except Exception as e:      # DA login, AI server or reply problems
+                    log.info("DA_SUGGEST_TAGS_ERROR  %s", e)
+                    result, err = None, str(e)
+
+                def _done() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    suggest_btn.config(state="normal", text="✨ Suggest tags")
+                    if result:
+                        tags_var.set(result)
+                    elif err:
+                        messagebox.showerror("Suggest tags", f"Couldn't suggest tags:\n{err}",
+                                             parent=dlg)
+                self.root.after(0, _done)
+            threading.Thread(target=_work, daemon=True).start()
+        suggest_btn.config(command=_suggest_tags)
 
         # Mature content — on by default: everything this app makes is for
         # adults, and DeviantArt requires adult work to be marked mature.
@@ -12070,9 +12122,7 @@ class CaptionApp:
         if getattr(self, "_da_in_progress", False):
             return
 
-        raw_text = self._get_caption_text().strip()
-        if self._image_source_url:
-            raw_text = f"Image Source: {self._image_source_url}\n\n{raw_text}"
+        raw_text = _da_description(self._image_source_url, self._get_caption_text())
         prompt = self._da_send_prompt(_series_title(self._series) if self._series
                                       else getattr(self, "_story_title", "") or "",
                                       raw_text, offer_mp4=self._is_video)

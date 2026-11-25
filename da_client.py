@@ -460,6 +460,67 @@ def da_gallery_titles(access_token: str, progress=None) -> list:
     return items
 
 
+COMMON_TAGS_PATH = os.path.join(BASE_DIR, "da_common_tags.json")
+# Tags whose deviations show what TG caption posts are tagged with.
+TAG_SEEDS = ("tgcaption", "tgtf", "xchange", "bodyswap", "genderswap", "tgcaptions")
+_COMMON_TAGS_MAX_AGE = 7 * 24 * 3600
+
+
+def da_common_tags(access_token: str, refresh: bool = False, pages: int = 3) -> list:
+    """[(tag, count)] — the tags most used on recent TG caption deviations,
+    most common first. Read from TAG_SEEDS' deviations (24 a page) and
+    cached for a week in da_common_tags.json."""
+    if not refresh:
+        try:
+            with open(COMMON_TAGS_PATH, encoding="utf-8") as f:
+                cached = json.load(f)
+            if time.time() - cached.get("time", 0) < _COMMON_TAGS_MAX_AGE and cached.get("tags"):
+                return [tuple(t) for t in cached["tags"]]
+        except (OSError, ValueError):
+            pass
+    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": _UA}
+    api = "https://www.deviantart.com/api/v1/oauth2"
+    ids = []
+    for seed in TAG_SEEDS:
+        offset = 0
+        for _page in range(pages):
+            resp = requests.get(api + "/browse/tags", headers=headers, timeout=30,
+                                params={"tag": seed, "offset": offset, "limit": 24,
+                                        "mature_content": "true"})
+            if resp.status_code == 429:
+                time.sleep(10)
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            ids += [d["deviationid"] for d in data.get("results", []) if d.get("deviationid")]
+            if not data.get("has_more"):
+                break
+            offset = data.get("next_offset") or offset + 24
+            time.sleep(0.5)
+    ids = list(dict.fromkeys(ids))
+    counts: dict = {}
+    for start in range(0, len(ids), 10):
+        resp = requests.get(api + "/deviation/metadata", headers=headers, timeout=30,
+                            params={"deviationids[]": ids[start:start + 10],
+                                    "mature_content": "true"})
+        if resp.status_code == 429:
+            time.sleep(10)
+            continue
+        resp.raise_for_status()
+        for meta in resp.json().get("metadata", []):
+            for tag in {t.get("tag_name", "").lower() for t in meta.get("tags", [])}:
+                if tag:
+                    counts[tag] = counts.get(tag, 0) + 1
+        time.sleep(0.5)
+    tags = sorted(((t, n) for t, n in counts.items() if n >= 2), key=lambda tn: -tn[1])[:300]
+    try:
+        with open(COMMON_TAGS_PATH, "w", encoding="utf-8") as f:
+            json.dump({"time": time.time(), "tags": tags}, f)
+    except OSError:
+        pass
+    return tags
+
+
 def da_stash_publish(access_token: str, stackid: str, options: Optional[dict] = None) -> str:
     """Publish a Sta.sh item to the gallery. Returns deviation URL. Marked
     mature unless options say otherwise — see publish_fields."""

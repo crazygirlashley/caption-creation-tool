@@ -73,3 +73,5 @@ used_media.csv
 author_profiles.json
 # story titles already used (personal; File → Title Archive)
 title_archive.json
+# Common DeviantArt tags for tag suggestions (cache)
+da_common_tags.json

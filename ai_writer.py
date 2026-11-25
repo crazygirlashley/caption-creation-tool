@@ -1011,6 +1011,65 @@ def suggest_searches(story: str, settings: dict, n: int = 6,
     return out[:n]
 
 
+TAGS_SYSTEM_PROMPT = (
+    "You tag TG caption posts for DeviantArt. A caption is a photo or GIF of a real "
+    "person with a transformation story beside it — not anime, a comic or a drawing. "
+    "From the list of tags other TG caption posts use, pick the {n} that best fit this "
+    "story: what kind of change it is (male to female, body swap, X-Change pill, "
+    "bimbofication...), how it happens (magic, pill, curse, wish, hypnosis, tech...), "
+    "the themes, and the usual TG caption tags. Only pick tags from the list. Reply "
+    "with only a JSON array of the tags, most important first."
+)
+# A DeviantArt tag: letters, digits and underscores.
+_TAG_OK = re.compile(r"^[a-z0-9_]{2,50}$")
+
+
+# DeviantArt takes up to 30 tags (da_client.clean_tags keeps 30).
+DA_MAX_TAGS = 30
+
+
+def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS, title: str = "",
+                 cancel: Optional[threading.Event] = None) -> list:
+    """DeviantArt tags for a caption: the local AI picks the `n` that fit
+    the story best out of `common` ([(tag, count)], what TG caption posts
+    are tagged with, most used first). Topped up with the most used general
+    tags if the AI picks too few; tags pointing to minors are never used."""
+    story = story.strip()
+    if not story:
+        raise AIWriterError("Write (or paste) the story first — the tags come from it.")
+    vocab = [t for t, _n in common if _TAG_OK.match(t) and not content_rules.mentions_minor(t)]
+    if not vocab:
+        raise AIWriterError("No list of common DeviantArt tags to pick from yet.")
+    if len(story) > 4000:
+        story = story[:2000] + "\n…\n" + story[-2000:]
+    messages = [{"role": "system", "content": TAGS_SYSTEM_PROMPT.format(n=n)},
+                {"role": "user", "content": "Tags in use: " + ", ".join(vocab[:250])
+                 + (f"\n\nTitle: {title}" if title else "") + f"\n\nStory:\n{story}"}]
+    text = "".join(_stream_chat(messages, 400, settings, cancel, timeout=240,
+                                temperature=0.3))
+    try:
+        raw = parse_plan(text)
+    except AIWriterError:
+        raw = re.findall(r"[A-Za-z0-9_]+", text)       # a plain list is fine too
+    if isinstance(raw, dict):
+        raw = next((v for v in raw.values() if isinstance(v, list)), [])
+    known = set(vocab)
+    out = []
+    for t in raw if isinstance(raw, list) else []:
+        t = re.sub(r"[^a-z0-9_]", "", str(t).lower().replace(" ", "_"))
+        if t in known and t not in out:
+            out.append(t)
+    # Top up with the general tags every TG caption carries.
+    for t in vocab:
+        if len(out) >= n:
+            break
+        if t not in out and t not in ("anime", "comic", "comics", "manga", "drawing",
+                                       "art", "sequence", "tgsequence", "tgcomic",
+                                       "tgcomics", "tfsequence"):
+            out.append(t)
+    return out[:n]
+
+
 def one_block(chunks: Iterator[str]) -> Iterator[str]:
     """Stories are one block of text: paragraph breaks become spaces."""
     last = ""

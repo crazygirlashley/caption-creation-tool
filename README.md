@@ -373,7 +373,7 @@ Caption Creator can save finished images, GIFs, and videos directly to Sta.sh �
 1. Click **DA Login** in the toolbar — your browser opens the DeviantArt authorization page; log in and authorize the app
 2. Once logged in, **DA Login** is replaced by **Send to DA…** and **Log Out** (both hidden again if you log out)
 3. Open an image, GIF, or video and apply your caption styling
-4. Click **Send to DA…** — a dialog prompts for a **Title** (required; starts with the title you last saved this caption under, and warns if the Title Archive has it already) and a **Description** (pre-filled with your caption text, sent as DeviantArt's artist comments); if you started from a video, you'll also choose to upload as **MP4** or **GIF** (defaults to MP4); all are editable before sending
+4. Click **Send to DA…** — a dialog prompts for a **Title** (required; starts with the title you last saved this caption under, and warns if the Title Archive has it already) and a **Description** (pre-filled as `Image Source: <link>` — or `AI generated` when the picture didn't come from a link — a blank line, `Transcript:` and your caption text; sent as DeviantArt's artist comments) and **Tags** — **✨ Suggest tags** has your AI pick them for the story from the tags TG caption posts on DeviantArt use most (read from DeviantArt and cached for a week in `da_common_tags.json`); if you started from a video, you'll also choose to upload as **MP4** or **GIF** (defaults to MP4); all are editable before sending
 5. The file uploads to Sta.sh, DeviantArt's private storage area
 6. Click **Publish to Gallery** in the confirmation dialog to make it public
 
