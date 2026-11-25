@@ -336,6 +336,10 @@ AUTHOR_PREFIX = "Author: "
 # have small context windows), and how much of them the writer sees as
 # voice examples.
 _PROFILE_SAMPLE_WORDS = 3000
+AUTHOR_PHRASES_NOTE = (
+    "Their favorite words and phrases are seasoning, not a checklist: use a few of them, "
+    "each at most once and only where it fits naturally. Never repeat a catchphrase, and "
+    "don't build the story around them.")
 _EXCERPT_WORDS = 180
 
 PROFILE_PROMPT = (
@@ -439,7 +443,10 @@ def style_instructions(style: str) -> str:
                      "voice, sentence length, vocabulary, tone, humor and how explicit they "
                      "get, as closely as you can. Use their style, not their plots."]
             if author.get("profile"):
-                parts.append("Their style guide:\n" + author["profile"].strip())
+                # Small models treat a guide's "favorite phrases" as a
+                # checklist and repeat them; said after the guide, it sticks.
+                parts.append("Their style guide:\n" + author["profile"].strip()
+                             + "\n\n" + AUTHOR_PHRASES_NOTE)
             excerpts = [_clip_words(s, _EXCERPT_WORDS)
                         for s in (author.get("samples") or [])[:2] if s.strip()]
             if excerpts:

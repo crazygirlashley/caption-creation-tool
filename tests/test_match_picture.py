@@ -308,6 +308,7 @@ class AuthorStyleTests(unittest.TestCase):
         self.assertIn("Short punchy sentences", system)
         self.assertIn("Kyle had five tickets", system)
         self.assertIn("not their plots", system)
+        self.assertIn("each at most once", system)    # favorite phrases aren't repeated
         # the excerpt is short (~180 words), not the whole 480-word story
         self.assertLess(system.count("Kyle had five tickets"), 20)
         self.assertLess(len(system.split()), len(story.split()) + 450)
