@@ -54,6 +54,11 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(cr.blocked_reason(far))
         self.assertIsNotNone(cr.blocked_reason("her kids watched while they had sex"))
 
+    def test_apostrophe_tween_means_between(self):
+        self.assertIsNone(cr.blocked_reason("'tween her legs, he kept fucking her"))
+        self.assertIsNone(cr.blocked_reason("’tween her thighs, fucking"))
+        self.assertIsNotNone(cr.blocked_reason("a tween, and they were fucking"))
+
     def test_picture_of_a_possible_minor_blocks_only_sexual_content(self):
         self.assertIsNone(cr.blocked_reason("she walks down the street", minor_context=True))
         self.assertIsNotNone(cr.blocked_reason("she undresses slowly", minor_context=True))

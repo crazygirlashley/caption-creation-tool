@@ -69,6 +69,9 @@ _AGE = re.compile(
     + r"|\b(?:aged?|age of)\s+" + _UNDER_18 + r"\b",                  # aged 15
     re.I)
 
+# The apostrophe of "'tween" (= between), which isn't a child.
+_BETWEEN = re.compile(r"['\u2018\u2019](?=tween\b)", re.I)
+
 # Sexual or erotic content.
 _SEXUAL = _words((
     "sex", "sexy", "sexual", "sexually", "erotic", "erotica", "porn", "porno",
@@ -142,6 +145,10 @@ def blocked_reason(text: str, minor_context: bool = False) -> Optional[str]:
         return None
     if minor_context:
         return "it's sexual, and the picture may show someone under 18"
+    # "'tween her legs" means "between": with the apostrophe made a letter it
+    # isn't the word "tween" (same length, so the distances hold). A plain
+    # "tween" still counts.
+    text = _BETWEEN.sub("b", text)
     for minor in list(_MINOR.finditer(text)) + list(_AGE.finditer(text)):
         for s in sexual:
             if abs(s.start() - minor.start()) <= _NEAR:
