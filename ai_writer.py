@@ -209,6 +209,46 @@ class ContentBlocked(AIWriterError):
     """A request or reply crossed the content rules (see content_rules)."""
 
 
+class Garbled(AIWriterError):
+    """The model's reply broke down into gibberish and was stopped."""
+
+
+GARBLED_MESSAGE = (
+    "The AI's writing broke down into gibberish (words falling apart into bits of "
+    "letters), so it was stopped and taken back. Try again — if it keeps happening, "
+    "lower the Temperature in AI Writer Settings or pick a shorter length.")
+
+# Small models sometimes degenerate mid-reply into broken-up tokens
+# ("Gr e at ?" s he challe nged"). Real writing has almost no 1-2 letter
+# "words" that aren't real words; the broken kind is mostly them.
+_SHORT_WORDS = {"a", "i", "an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is",
+                "it", "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us",
+                "we", "am", "ah", "um", "eh", "ya", "yo", "hi", "ex", "tv", "pc", "ai", "uh",
+                "mm", "hm", "dj", "ma", "pa", "ty", "lb", "kg", "cm", "mr", "ms", "dr", "st",
+                "ll", "ve", "re", "s", "t", "d", "m"}
+_GARBLE_WINDOW = 80       # words looked at
+_GARBLE_SHARE = 0.25      # share of fragments in the window that means gibberish
+
+
+def garbled_share(text: str) -> float:
+    """Share of the words in text that are 1-2 letter fragments, not words."""
+    words = re.findall(r"[A-Za-z]+", text)
+    return sum(1 for w in words if len(w) <= 2 and w.lower() not in _SHORT_WORDS) / max(1, len(words))
+
+
+def _not_garbled(chunks: Iterator[str]) -> Iterator[str]:
+    """Pass a reply through, raising Garbled once its latest words turn
+    into gibberish."""
+    recent = ""
+    for chunk in chunks:
+        recent = (recent + chunk)[-1500:]
+        words = recent.split()
+        if len(words) >= _GARBLE_WINDOW // 2 and \
+                garbled_share(" ".join(words[-_GARBLE_WINDOW:])) > _GARBLE_SHARE:
+            raise Garbled(GARBLED_MESSAGE)
+        yield chunk
+
+
 def check_request(*texts: str, minor_context: bool = False) -> None:
     """Refuse a request that crosses the content rules before it's sent.
     minor_context: the picture may show someone under 18."""
@@ -349,8 +389,8 @@ def stream_profile(samples: list, settings: dict,
     text = "\n\n---\n\n".join(_clip_words(s, per) for s in samples)
     messages = [{"role": "system", "content": PROFILE_PROMPT},
                 {"role": "user", "content": text}]
-    yield from _no_repeats(_stream_chat(messages, 700, settings, cancel, timeout=600,
-                                        temperature=0.4))
+    yield from _no_repeats(_not_garbled(_stream_chat(messages, 700, settings, cancel,
+                                                     timeout=600, temperature=0.4)))
 
 
 def _no_repeats(chunks: Iterator[str]) -> Iterator[str]:
@@ -818,10 +858,10 @@ def stream_edit(text: str, instruction: str, words: int, settings: dict,
         {"role": "user", "content": text.strip()},
     ]
     temperature = 0.3 if any(k in instruction for k in _COOL_EDITS) else None
-    yield from no_picture_talk(_guarded(
+    yield from no_picture_talk(_not_garbled(_guarded(
         _stream_chat(messages, int(max(words, len(text.split())) * 2.5) + 200,
                      settings, cancel, temperature=temperature),
-        minor_context))
+        minor_context)))
 
 
 # ---------------------------------------------------------------------------
@@ -959,9 +999,9 @@ def stream_story(prompt: str, words: int, settings: dict,
     check_request(prompt, picture, minor_context=minor)
     style = settings.get("style") or DEFAULT_STYLE
     messages = build_messages(prompt, words, picture, style, xchange)
-    yield from one_block(no_picture_talk(_guarded(
+    yield from one_block(no_picture_talk(_not_garbled(_guarded(
         _stream_chat(messages, int(words * 2.5) + 200, settings, cancel, timeout=timeout),
-        minor_context=minor)))
+        minor_context=minor))))
 
 
 def _stream_chat(messages: list, max_tokens: int, settings: dict,

@@ -121,6 +121,17 @@ class NoPictureTalkTests(unittest.TestCase):
         chunks = [text[i:i + step] for i in range(0, len(text), step)]
         return "".join(ai_writer.no_picture_talk(iter(chunks)))
 
+    def test_gibberish_is_stopped(self):
+        good = ("Marcus slouched into the tattoo parlor and sneered at the art on the walls. "
+                "Raven watched him with a wry smile, because she knew what the ink would do. ") * 6
+        bad = ('"Gr e at ?" s he challe nged , her voice a sultry whis per . "A nd app e c h ?" '
+               "h e jok ed , his eyes r el uct with sar c asm . ") * 6
+        chunks = lambda t: [t[i:i + 7] for i in range(0, len(t), 7)]
+        self.assertEqual("".join(ai_writer._not_garbled(iter(chunks(good)))), good)
+        with self.assertRaises(ai_writer.Garbled):
+            "".join(ai_writer._not_garbled(iter(chunks(good + bad))))
+        self.assertLess(ai_writer.garbled_share(good), 0.05)
+
     def test_writer_notes_drop_camera_framing(self):
         notes = ai_writer.build_messages(
             "A story.", 300, picture="The image features a woman in a bathtub, possibly "

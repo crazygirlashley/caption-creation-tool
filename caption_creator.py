@@ -245,6 +245,8 @@ _WHATS_NEW = {
              "when you pick \"Author: name\" under Style"),
             ("Longer stories", "lengths now go Very short (~60), Short (~150), Medium (~300), "
              "Long (~500) and Very long (1000+ words), and stories come out as one block of text"),
+            ("No gibberish", "if a small model's writing breaks down into bits of letters, "
+             "it's stopped and taken back instead of filling your caption"),
             ("Plain voice", "stories default to the plain, smutty voice of typical TG captions; "
              "pick Steamy romance or Literary under Style"),
         ]),
@@ -4042,9 +4044,9 @@ class CaptionApp:
                 try:
                     for chunk in ai_writer.stream_edit(story, instruction, words, settings, cancel):
                         self.root.after(0, lambda c=chunk: box.winfo_exists() and box.insert("end", c))
-                except ai_writer.ContentBlocked as e:
+                except (ai_writer.ContentBlocked, ai_writer.Garbled) as e:
                     err = str(e)
-                    # Don't leave any of a blocked reply behind.
+                    # Don't leave any of a blocked or garbled reply behind.
                     self.root.after(0, lambda: box.winfo_exists() and box.delete("1.0", "end"))
                 except ai_writer.AIWriterError as e:
                     err = str(e)
@@ -6512,6 +6514,10 @@ class CaptionApp:
                     for chunk in ai_writer.stream_profile(samples, settings, cancel):
                         self.root.after(0, lambda c=chunk: profile_box.winfo_exists()
                                         and profile_box.insert("end", c))
+                except ai_writer.Garbled as e:
+                    err = str(e)
+                    self.root.after(0, lambda: profile_box.winfo_exists()
+                                    and profile_box.delete("1.0", "end"))
                 except ai_writer.AIWriterError as e:
                     err = str(e)
                 except Exception as e:
@@ -6906,7 +6912,8 @@ class CaptionApp:
                     for chunk in ai_writer.stream_story(prompt, words, settings, cancel,
                                                         picture=picture, xchange=xchange):
                         self.root.after(0, lambda c=chunk: _append(c))
-                except ai_writer.ContentBlocked as e:
+                except (ai_writer.ContentBlocked, ai_writer.Garbled) as e:
+                    # Either way, what was written is taken back.
                     err, blocked = str(e), True
                 except ai_writer.AIWriterError as e:
                     err = str(e)

@@ -296,6 +296,9 @@ stories (or add .txt files), has your AI build a style profile from them
 (editable; kept on your computer in `author_profiles.json`), and then writes
 from that profile plus short excerpts of their writing; edit the result freely, or
 **Write** again for another take (Ctrl+Enter in the prompt box also writes).
+Small models sometimes break down mid-story into gibberish (words falling apart
+into bits of letters); when that happens the writing is stopped and taken back,
+with a note to try again.
 
 It runs on **your own computer** with an open-source model, so it will write
 explicit adult content and nothing is sent to a hosted AI service.
