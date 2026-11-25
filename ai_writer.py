@@ -409,6 +409,27 @@ def style_instructions(style: str) -> str:
     return STYLES.get(style, STYLES[DEFAULT_STYLE])
 
 
+# Photo framing in a picture description ("The image features a woman...,
+# possibly posing for a photo") that small writers copy straight into the
+# story. Cut before the notes reach the writer.
+_CAMERA_TALK = [
+    (re.compile(r"\b(?:the|this)\s+(?:image|picture|photo|photograph)\s+(?:features|shows|"
+                r"depicts|captures)\s+", re.I), ""),
+    (re.compile(r",?\s*(?:and\s+)?(?:(?:possibly|perhaps|likely|probably)\s+)?(?:posing|smiling|"
+                r"looking)\s+(?:for|at|into|towards?)\s+(?:a|the)\s+(?:photo(?:graph)?|picture|"
+                r"camera|selfie|photoshoot)\b", re.I), ""),
+    (re.compile(r",?\s*(?:as if\s+)?(?:for|at|into|towards?)\s+the\s+camera\b", re.I), ""),
+]
+
+
+def _notes_without_camera(picture: str) -> str:
+    notes = picture.strip()
+    for pattern, repl in _CAMERA_TALK:
+        notes = pattern.sub(repl, notes)
+    # A cut at the start of a sentence leaves it lowercase.
+    return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), notes)
+
+
 def build_messages(prompt: str, words: int, picture: str = "",
                    style: str = DEFAULT_STYLE, xchange: Optional[dict] = None) -> list:
     """`picture` is a description of the caption's image, if there is one,
@@ -425,7 +446,7 @@ def build_messages(prompt: str, words: int, picture: str = "",
             note = (" The main character may be under 18, so the story must be "
                     "completely non-sexual.")
         user = ("Private notes for you, the writer — how the story's main character looks "
-                f"by the end:\n{picture.strip()}\n\n"
+                f"by the end:\n{_notes_without_camera(picture)}\n\n"
                 "Write the character to match these notes, in the story's own words. "
                 "The notes describe a picture the reader sees beside the story; never "
                 f"mention that picture, or any picture, photo or image.{note}\n\n{user}")

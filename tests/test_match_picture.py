@@ -121,6 +121,13 @@ class NoPictureTalkTests(unittest.TestCase):
         chunks = [text[i:i + step] for i in range(0, len(text), step)]
         return "".join(ai_writer.no_picture_talk(iter(chunks)))
 
+    def test_writer_notes_drop_camera_framing(self):
+        notes = ai_writer.build_messages(
+            "A story.", 300, picture="The image features a woman in a bathtub, possibly "
+            "posing for a photo. She smiles at the camera.")[1]["content"]
+        self.assertIn("A woman in a bathtub. She smiles.", notes)
+        self.assertNotIn("posing for a photo", notes)
+
     def test_phrase_is_cut_from_the_sentence(self):
         self.assertEqual(self.clean("The woman in the caption's picture had emerged in all her "
                                     "radiant beauty."),
