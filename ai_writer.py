@@ -339,7 +339,8 @@ _PROFILE_SAMPLE_WORDS = 3000
 AUTHOR_PHRASES_NOTE = (
     "Their favorite words and phrases are seasoning, not a checklist: use a few of them, "
     "each at most once and only where it fits naturally. Never repeat a catchphrase, and "
-    "don't build the story around them.")
+    "don't build the story around them. The same goes for swear words: a few in the whole "
+    "story hit harder than one in every sentence.")
 _EXCERPT_WORDS = 180
 
 PROFILE_PROMPT = (
