@@ -285,6 +285,130 @@ def _unreachable_msg(base_url: str) -> str:
             "model, then check the address under ⚙ Settings → AI Writer.")
 
 
+# ---------------------------------------------------------------------------
+# Author styles: the user's own stories, turned into a style profile the
+# writer imitates. Kept next to the app in author_profiles.json
+# ({name: {"samples": [text, ...], "profile": text}}), never shipped.
+# ---------------------------------------------------------------------------
+AUTHORS_PATH = os.path.join(BASE_DIR, "author_profiles.json")
+AUTHOR_PREFIX = "Author: "
+# How much of the samples the profile builder reads (small local models
+# have small context windows), and how much of them the writer sees as
+# voice examples.
+_PROFILE_SAMPLE_WORDS = 3000
+_EXCERPT_WORDS = 180
+
+PROFILE_PROMPT = (
+    "You are a writing coach. Read these stories by one author and describe how they "
+    "write, so another writer could imitate them closely. Cover: point of view and tense; "
+    "sentence length and rhythm; vocabulary and reading level; tone and humor; how they "
+    "describe bodies, clothes and transformations; how explicit and how dirty they get; "
+    "dialogue habits; favorite words or phrases; how they open a story and how they end "
+    "one; anything distinctive. Describe the style only — not the plots or the "
+    "characters. Write it as a short bulleted style guide (10 to 15 bullets), with no "
+    "preamble."
+)
+
+
+def load_authors() -> dict:
+    try:
+        with open(AUTHORS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_authors(authors: dict) -> None:
+    with open(AUTHORS_PATH, "w", encoding="utf-8") as f:
+        json.dump(authors, f, indent=2, ensure_ascii=False)
+
+
+def author_style_names() -> list:
+    return [AUTHOR_PREFIX + n for n in sorted(load_authors(), key=str.lower)]
+
+
+def _clip_words(text: str, n: int) -> str:
+    """The first ~n words of text, cut back to the end of a sentence."""
+    words = text.split()
+    if len(words) <= n:
+        return " ".join(words)
+    clipped = " ".join(words[:n])
+    end = max(clipped.rfind(c) for c in ".!?")
+    return clipped[:end + 1] if end > len(clipped) // 2 else clipped + "…"
+
+
+def stream_profile(samples: list, settings: dict,
+                   cancel: Optional[threading.Event] = None) -> Iterator[str]:
+    """Stream a style guide for the author of `samples` (their own stories)."""
+    samples = [s.strip() for s in samples if s and s.strip()]
+    if not samples:
+        raise AIWriterError("Add at least one story first.")
+    check_request(*samples)
+    per = max(300, _PROFILE_SAMPLE_WORDS // len(samples))
+    text = "\n\n---\n\n".join(_clip_words(s, per) for s in samples)
+    messages = [{"role": "system", "content": PROFILE_PROMPT},
+                {"role": "user", "content": text}]
+    yield from _no_repeats(_stream_chat(messages, 700, settings, cancel, timeout=600,
+                                        temperature=0.4))
+
+
+def _no_repeats(chunks: Iterator[str]) -> Iterator[str]:
+    """Pass the guide through line by line. Small models tend to start the
+    whole guide over once they've finished it: stop when a top-level
+    heading comes round again, and drop exact repeats of a line."""
+    seen_lines, seen_heads, buf = set(), set(), ""
+
+    def _emit(line: str):
+        """The line to pass on, "" to drop it, or None to stop."""
+        key = line.strip().lower()
+        # A top-level bullet with a label ("- Tone & Humor: ...") is a heading.
+        if line[:1] in "-*" and ":" in key:
+            head = key.split(":", 1)[0].lstrip("-* ").strip()
+            if head in seen_heads:
+                return None          # the guide is starting over
+            seen_heads.add(head)
+        if key in seen_lines:
+            return ""
+        if key:
+            seen_lines.add(key)
+        return line + "\n"
+
+    for chunk in chunks:
+        buf += chunk
+        while "\n" in buf:
+            line, buf = buf.split("\n", 1)
+            out = _emit(line)
+            if out is None:
+                return
+            if out:
+                yield out
+    if buf:
+        out = _emit(buf)
+        if out:
+            yield out
+
+
+def style_instructions(style: str) -> str:
+    """The {style} part of the writer's prompt: a built-in style, or an
+    author's profile plus short excerpts of their writing to match."""
+    if style.startswith(AUTHOR_PREFIX):
+        author = load_authors().get(style[len(AUTHOR_PREFIX):])
+        if author and (author.get("profile") or author.get("samples")):
+            parts = ["Write it in the style of the author described below — match their "
+                     "voice, sentence length, vocabulary, tone, humor and how explicit they "
+                     "get, as closely as you can. Use their style, not their plots."]
+            if author.get("profile"):
+                parts.append("Their style guide:\n" + author["profile"].strip())
+            excerpts = [_clip_words(s, _EXCERPT_WORDS)
+                        for s in (author.get("samples") or [])[:2] if s.strip()]
+            if excerpts:
+                parts.append("Short excerpts of their writing, for the voice only:\n"
+                             + "\n\n".join(f'"{e}"' for e in excerpts))
+            return "\n\n".join(parts)
+    return STYLES.get(style, STYLES[DEFAULT_STYLE])
+
+
 def build_messages(prompt: str, words: int, picture: str = "",
                    style: str = DEFAULT_STYLE, xchange: Optional[dict] = None) -> list:
     """`picture` is a description of the caption's image, if there is one,
@@ -307,7 +431,7 @@ def build_messages(prompt: str, words: int, picture: str = "",
                 f"mention that picture, or any picture, photo or image.{note}\n\n{user}")
     return [
         {"role": "system", "content": SYSTEM_PROMPT.format(
-            words=words, style=STYLES.get(style, STYLES[DEFAULT_STYLE]))},
+            words=words, style=style_instructions(style))},
         {"role": "user", "content": user},
     ]
 

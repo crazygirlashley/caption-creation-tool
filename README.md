@@ -86,6 +86,10 @@ A Windows desktop app for creating X-Change-style captioned images, animated GIF
 
 ![Spell check](docs/screenshots/25-spell-check.png)
 
+**Author styles** — paste in stories you've written (or any author's), let the AI build a style profile, and pick "Author: …" under Style to have it write like them:
+
+![Author styles](docs/screenshots/27-author-styles.png)
+
 **AI writer settings** — runs on your own computer (Ollama, LM Studio, KoboldCpp, …), with an optional picture model:
 
 ![AI writer settings](docs/screenshots/23-ai-writer-settings.png)
@@ -285,7 +289,11 @@ text); pick an **X-Change pill** — color (Pink, Blue, Purple), duration
 Continue, Leash, Breeder and the rest of the X-Change wiki's list) — to have
 it write a proper X-Change story that follows that pill's rules; in the
 X-Change format the title then becomes the pill's name ("X-Change Plus
-Bimbo") and the pill color's preset is applied; edit the result freely, or
+Bimbo") and the pill color's preset is applied; pick **Author: <name>** under Style to
+write in a specific author's voice — **Authors…** lets you paste in their
+stories (or add .txt files), has your AI build a style profile from them
+(editable; kept on your computer in `author_profiles.json`), and then writes
+from that profile plus short excerpts of their writing; edit the result freely, or
 **Write** again for another take (Ctrl+Enter in the prompt box also writes).
 
 It runs on **your own computer** with an open-source model, so it will write

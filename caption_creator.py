@@ -227,6 +227,9 @@ _WHATS_NEW = {
              "Continue, Leash, Breeder and more, from the X-Change wiki). It writes a proper "
              "X-Change story with that pill's rules, and in the X-Change format the title "
              "becomes the pill's name"),
+            ("Write like an author", "Authors… (next to Style) learns a writer's style from "
+             "stories you paste in — your own, for example — and the AI then writes like them "
+             "when you pick \"Author: name\" under Style"),
             ("Longer stories", "lengths now go Very short (~60), Short (~150), Medium (~300), "
              "Long (~500) and Very long (1000+ words), and stories come out as one block of text"),
             ("Plain voice", "stories default to the plain, smutty voice of typical TG captions; "
@@ -6359,6 +6362,214 @@ class CaptionApp:
         else:
             self._on_text_keyrelease()
 
+    def _authors_dialog(self, parent: tk.Misc, settings: dict, on_change) -> None:
+        """Author styles: stories by one author (usually the user) and the
+        style profile the AI builds from them. on_change(name) refreshes
+        the Style list (name = the author to select, or None)."""
+        authors = ai_writer.load_authors()
+        dlg = tk.Toplevel(parent)
+        dlg.title("Author styles")
+        dlg.transient(parent)
+        dlg.minsize(760, 520)
+        body = ttk.Frame(dlg, padding=12)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(2, weight=1)
+        body.rowconfigure(5, weight=1)
+
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, rowspan=8, sticky="nsw", padx=(0, 12))
+        ttk.Label(left, text="Authors").pack(anchor="w")
+        names_box = tk.Listbox(left, width=20, height=16, exportselection=False)
+        names_box.pack(fill="y", expand=True, pady=(4, 6))
+        lbtns = ttk.Frame(left)
+        lbtns.pack(fill="x")
+
+        ttk.Label(body, text="Name:").grid(row=0, column=1, sticky="w")
+        name_var = tk.StringVar()
+        ttk.Entry(body, textvariable=name_var, width=30).grid(row=0, column=1, sticky="w",
+                                                              padx=(50, 0))
+        samples_head = ttk.Frame(body)
+        samples_head.grid(row=1, column=1, sticky="ew", pady=(10, 2))
+        ttk.Label(samples_head, text="Their stories — paste one or more; put a line with "
+                                     "just --- between stories:").pack(side="left")
+        samples_box = tk.Text(body, height=12, wrap="word", relief="solid", bd=1,
+                              padx=4, pady=4, undo=True)
+        samples_box.grid(row=2, column=1, sticky="nsew")
+        count_lbl = ttk.Label(body, style="Muted.TLabel")
+        count_lbl.grid(row=3, column=1, sticky="w", pady=(2, 0))
+
+        prof_head = ttk.Frame(body)
+        prof_head.grid(row=4, column=1, sticky="ew", pady=(10, 2))
+        ttk.Label(prof_head, text="Style profile (the AI writes it; edit it freely):").pack(
+            side="left")
+        build_btn = ttk.Button(prof_head, text="✨ Build profile", style="Small.TButton")
+        build_btn.pack(side="right")
+        profile_box = tk.Text(body, height=9, wrap="word", relief="solid", bd=1,
+                              padx=4, pady=4, undo=True)
+        profile_box.grid(row=5, column=1, sticky="nsew")
+        status = ttk.Label(body, style="Muted.TLabel", wraplength=520)
+        status.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        btns = ttk.Frame(body)
+        btns.grid(row=7, column=1, sticky="e", pady=(8, 0))
+        state = {"current": None, "cancel": None}
+
+        def _samples() -> list:
+            raw = samples_box.get("1.0", "end-1c")
+            parts = re.split(r"^\s*---\s*$", raw, flags=re.M)
+            return [s.strip() for s in parts if s.strip()]
+
+        def _update_count(*_a) -> None:
+            s = _samples()
+            count_lbl.config(text=f"{len(s)} stor{'y' if len(s) == 1 else 'ies'}, "
+                                  f"{sum(len(x.split()) for x in s)} words"
+                                  + ("  ·  more is better — 3 or more stories works best"
+                                     if len(s) < 3 else ""))
+        samples_box.bind("<KeyRelease>", _update_count)
+
+        def _refill(select: Optional[str] = None) -> None:
+            names_box.delete(0, "end")
+            for n in sorted(authors, key=str.lower):
+                names_box.insert("end", n)
+            if select in authors:
+                i = sorted(authors, key=str.lower).index(select)
+                names_box.selection_clear(0, "end")
+                names_box.selection_set(i)
+                names_box.see(i)
+
+        def _show(name: Optional[str]) -> None:
+            state["current"] = name
+            a = authors.get(name or "", {})
+            name_var.set(name or "")
+            samples_box.delete("1.0", "end")
+            samples_box.insert("1.0", "\n---\n".join(a.get("samples") or []))
+            profile_box.delete("1.0", "end")
+            profile_box.insert("1.0", a.get("profile") or "")
+            _update_count()
+            status.config(text="")
+
+        def _on_pick(_e=None) -> None:
+            sel = names_box.curselection()
+            if sel:
+                _show(sorted(authors, key=str.lower)[sel[0]])
+        names_box.bind("<<ListboxSelect>>", _on_pick)
+
+        def _add_files() -> None:
+            paths = filedialog.askopenfilenames(
+                parent=dlg, title="Add stories",
+                filetypes=[("Text files", "*.txt *.md"), ("All files", "*.*")])
+            added = []
+            for path in paths:
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        added.append(f.read().strip())
+                except OSError as e:
+                    messagebox.showerror("Add stories", f"Couldn't read {path}:\n{e}",
+                                         parent=dlg)
+            if added:
+                existing = samples_box.get("1.0", "end-1c").strip()
+                text = "\n---\n".join(([existing] if existing else []) + added)
+                samples_box.delete("1.0", "end")
+                samples_box.insert("1.0", text)
+                _update_count()
+        ttk.Button(samples_head, text="Add .txt files…", style="Small.TButton",
+                   command=_add_files).pack(side="right")
+
+        def _build() -> None:
+            samples = _samples()
+            if not samples:
+                status.config(text="Paste or add at least one story first.")
+                return
+            build_btn.config(state="disabled")
+            profile_box.delete("1.0", "end")
+            status.config(text=f"{settings['model']} is reading the stories… (this can take a few "
+                                   "minutes on a small model)")
+            cancel = threading.Event()
+            state["cancel"] = cancel
+
+            def _work() -> None:
+                err = None
+                try:
+                    for chunk in ai_writer.stream_profile(samples, settings, cancel):
+                        self.root.after(0, lambda c=chunk: profile_box.winfo_exists()
+                                        and profile_box.insert("end", c))
+                except ai_writer.AIWriterError as e:
+                    err = str(e)
+                except Exception as e:
+                    log.exception("AUTHOR_PROFILE_ERROR")
+                    err = f"Unexpected error: {e}"
+                self.root.after(0, lambda: _built(err))
+
+            def _built(err: Optional[str]) -> None:
+                state["cancel"] = None
+                if not dlg.winfo_exists():
+                    return
+                build_btn.config(state="normal")
+                status.config(text=err or "Profile built — read it over, fix anything that's "
+                                          "off, then Save.")
+            threading.Thread(target=_work, daemon=True).start()
+        build_btn.config(command=_build)
+
+        def _save() -> None:
+            name = name_var.get().strip()
+            if not name:
+                status.config(text="Give the author a name first (your name works).")
+                return
+            samples = _samples()
+            profile = profile_box.get("1.0", "end-1c").strip()
+            if not samples and not profile:
+                status.config(text="Add some stories (and build a profile) first.")
+                return
+            old = state["current"]
+            if old and old != name:
+                authors.pop(old, None)
+            authors[name] = {"samples": samples, "profile": profile}
+            try:
+                ai_writer.save_authors(authors)
+            except OSError as e:
+                messagebox.showerror("Author styles", f"Couldn't save:\n{e}", parent=dlg)
+                return
+            state["current"] = name
+            _refill(name)
+            on_change(name)
+            status.config(text=f"Saved. \"{ai_writer.AUTHOR_PREFIX}{name}\" is selected under "
+                               "Style.")
+
+        def _new() -> None:
+            names_box.selection_clear(0, "end")
+            _show(None)
+
+        def _delete() -> None:
+            name = state["current"]
+            if not name or name not in authors:
+                return
+            if not messagebox.askyesno("Author styles", f"Delete {name}'s style?", parent=dlg):
+                return
+            authors.pop(name, None)
+            ai_writer.save_authors(authors)
+            _refill()
+            _show(None)
+            on_change(None)
+
+        def _close() -> None:
+            if state["cancel"] is not None:
+                state["cancel"].set()
+            dlg.destroy()
+
+        ttk.Button(lbtns, text="New", command=_new).pack(side="left")
+        ttk.Button(lbtns, text="Delete", command=_delete).pack(side="left", padx=(6, 0))
+        ttk.Button(btns, text="Close", command=_close).pack(side="right")
+        ttk.Button(btns, text="Save", style="Accent.TButton", command=_save).pack(
+            side="right", padx=(0, 6))
+        dlg.protocol("WM_DELETE_WINDOW", _close)
+        _refill()
+        if authors:
+            first = sorted(authors, key=str.lower)[0]
+            _refill(first)
+            _show(first)
+        else:
+            _update_count()
+
     def _open_ai_writer(self) -> None:
         """Prompt → story dialog. The story streams straight into the
         caption box (replacing or appending), and the preview refreshes
@@ -6397,11 +6608,26 @@ class CaptionApp:
                      values=list(ai_writer.LENGTHS)).pack(side="left", padx=(6, 14))
         ttk.Label(opts, text="Style:").pack(side="left")
         style_var = tk.StringVar(value=settings.get("style") or ai_writer.DEFAULT_STYLE)
-        tooltip(ttk.Combobox(opts, textvariable=style_var, state="readonly", width=15,
-                             values=list(ai_writer.STYLES)),
+        style_combo = ttk.Combobox(opts, textvariable=style_var, state="readonly", width=15,
+                                   values=list(ai_writer.STYLES) + ai_writer.author_style_names())
+        tooltip(style_combo,
                 "Smutty & casual: plain everyday words, short punchy sentences — how\n"
                 "most TG captions read. Steamy romance: warmer and more emotional.\n"
-                "Literary: polished prose.").pack(side="left", padx=(6, 14))
+                "Literary: polished prose. Author: writes like a writer whose stories\n"
+                "you've added under Authors… (for example, your own).").pack(
+            side="left", padx=(6, 2))
+
+        def _authors_changed(selected: Optional[str] = None) -> None:
+            names = ai_writer.author_style_names()
+            style_combo.config(values=list(ai_writer.STYLES) + names)
+            if selected:
+                style_var.set(ai_writer.AUTHOR_PREFIX + selected)
+            elif style_var.get() not in list(ai_writer.STYLES) + names:
+                style_var.set(ai_writer.DEFAULT_STYLE)
+        tooltip(ttk.Button(opts, text="Authors…", style="Small.TButton",
+                           command=lambda: self._authors_dialog(win, settings, _authors_changed)),
+                "Teach the AI to write like an author — paste in stories you've written\n"
+                "and it builds a style profile to imitate").pack(side="left", padx=(0, 14))
         mode_var = tk.StringVar(value="replace")
         ttk.Radiobutton(opts, text="Replace caption", value="replace",
                         variable=mode_var).pack(side="left")

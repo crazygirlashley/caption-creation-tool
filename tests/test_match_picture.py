@@ -253,6 +253,50 @@ class MoreEroticTests(unittest.TestCase):
         self.assertEqual(out, "Jenny, 15, walked home from school.")
 
 
+class AuthorStyleTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        patcher = mock.patch.object(ai_writer, "AUTHORS_PATH",
+                                    os.path.join(self.dir.name, "author_profiles.json"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_author_style_uses_profile_and_excerpts(self):
+        story = ("Kyle had five tickets. The judge didn't bother with a fine. " * 40).strip()
+        ai_writer.save_authors({"Ashley": {"samples": [story],
+                                           "profile": "- Short punchy sentences.\n- Third person."}})
+        self.assertEqual(ai_writer.author_style_names(), ["Author: Ashley"])
+        system = ai_writer.build_messages("x", 300, style="Author: Ashley")[0]["content"]
+        self.assertIn("Short punchy sentences", system)
+        self.assertIn("Kyle had five tickets", system)
+        self.assertIn("not their plots", system)
+        # the excerpt is short (~180 words), not the whole 480-word story
+        self.assertLess(system.count("Kyle had five tickets"), 20)
+        self.assertLess(len(system.split()), len(story.split()) + 450)
+
+    def test_unknown_author_falls_back_to_default_style(self):
+        system = ai_writer.build_messages("x", 300, style="Author: Nobody")[0]["content"]
+        self.assertIn("plain everyday words", system)
+
+    def test_profile_samples_follow_the_content_rules(self):
+        with self.assertRaises(ai_writer.ContentBlocked):
+            list(ai_writer.stream_profile(["A sexy story about a 15 year old girl."], {}))
+        with self.assertRaises(ai_writer.AIWriterError):
+            list(ai_writer.stream_profile(["  "], {}))
+
+    def test_profile_stops_when_the_model_starts_over(self):
+        raw = "- Tone: light\n  - snarky\n- POV: first\n  - snarky\n- Tone: light\n- More\n"
+        out = "".join(ai_writer._no_repeats(iter([raw[:7], raw[7:30], raw[30:]])))
+        self.assertEqual(out, "- Tone: light\n  - snarky\n- POV: first\n")
+
+    def test_clip_words_ends_on_a_sentence(self):
+        text = "One two three. Four five six. Seven eight nine ten eleven."
+        self.assertEqual(ai_writer._clip_words(text, 8), "One two three. Four five six.")
+
+
 class XChangeAndLengthTests(unittest.TestCase):
     def test_lengths_match_real_caption_stories(self):
         self.assertEqual(ai_writer.LENGTHS["Long (~500 words)"], 500)
