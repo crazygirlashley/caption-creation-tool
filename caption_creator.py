@@ -42,6 +42,7 @@ import comic
 import content_rules
 import da_client
 import recent_store
+import title_archive
 import used_media
 import spellcheck
 import wallpaper
@@ -218,6 +219,18 @@ def _app_version() -> str:
     return "0"
 
 
+def _title_matches_text(matches: list, limit: int = 5) -> str:
+    """Archive matches as lines: "• Twins (TG Caption) — 2021-01-14"."""
+    lines = []
+    for m in matches[:limit]:
+        when = (m.get("date") or "")[:10]
+        lines.append("• " + m["title"] + (f" — {when}" if when else "")
+                     + ("" if m.get("exact", True) else " (close match)"))
+    if len(matches) > limit:
+        lines.append(f"…and {len(matches) - limit} more")
+    return "\n".join(lines)
+
+
 # Release notes for the "What's new" window: version -> [(section, [(name, text)])].
 _WHATS_NEW = {
     "1.2.0": [
@@ -234,6 +247,12 @@ _WHATS_NEW = {
              "Long (~500) and Very long (1000+ words), and stories come out as one block of text"),
             ("Plain voice", "stories default to the plain, smutty voice of typical TG captions; "
              "pick Steamy romance or Literary under Style"),
+        ]),
+        ("Titles", [
+            ("Title Archive", "File → Title Archive keeps every story title you've used. "
+             "Import your list (Excel, CSV or text) or pull it from your DeviantArt gallery, "
+             "and check a title before you use it — Save and Send to DA warn when a title "
+             "(or one very like it) has been used before"),
         ]),
         ("Find Online", [
             ("Hide used", "pictures and GIFs you've already used in a saved or exported "
@@ -10823,8 +10842,8 @@ class CaptionApp:
                 filetypes = [("Animated GIF", "*.gif"), ("MP4 Video", "*.mp4")]
             path = filedialog.asksaveasfilename(
                 defaultextension=default_ext, filetypes=filetypes,
-                initialfile=self._series_filename(""))
-            if not path:
+                initialfile=self._default_save_name())
+            if not path or not self._title_repeat_ok(path):
                 return
 
             params = self._collect_render_params()
@@ -10848,6 +10867,7 @@ class CaptionApp:
                 self._status.config(text=base_status)
                 log.info("FILE_SAVE  %s", os.path.basename(path))
                 self._record_used(path)
+                self._archive_saved_title(path)
                 msg = f"Saved:\n{path}" + self._write_story_file(path)
                 kind = "video" if path.lower().endswith(".mp4") else "gif"
                 over_msg = _over_site_limit_msg(os.path.getsize(path), site, kind)
@@ -10877,10 +10897,10 @@ class CaptionApp:
             return
 
         path = filedialog.asksaveasfilename(
-            defaultextension=".png", initialfile=self._series_filename(""),
+            defaultextension=".png", initialfile=self._default_save_name(),
             filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ("WebP", "*.webp"), ("BMP", "*.bmp")],
         )
-        if not path:
+        if not path or not self._title_repeat_ok(path):
             return
         limits = _SITE_LIMITS.get(site, {})
         try:
@@ -10891,6 +10911,7 @@ class CaptionApp:
 
         log.info("FILE_SAVE  %s", os.path.basename(path))
         self._record_used(path)
+        self._archive_saved_title(path)
         msg = f"Saved:\n{path}"
         if notes:
             msg += f"\n\nTo fit {site}'s limits: " + ", ".join(notes) + "."
@@ -10899,6 +10920,41 @@ class CaptionApp:
         if over_msg:
             msg += f"\n\n⚠ {over_msg}"
         messagebox.showinfo("Saved", msg)
+
+    def _default_save_name(self) -> str:
+        """The file name Save suggests: the series part, else the title this
+        caption was last saved or sent under."""
+        title = getattr(self, "_story_title", "")
+        return self._series_filename("") or (_safe_filename(title) if title else "")
+
+    def _title_repeat_ok(self, title_or_path: str, parent: Optional[tk.Misc] = None) -> bool:
+        """Check a story title (or a file path, whose name is the title)
+        against the title archive. True when it's new, or when the user
+        chooses to use it anyway. This caption's own earlier save of the
+        same file doesn't count."""
+        is_path = os.sep in title_or_path or "/" in title_or_path
+        title = (os.path.splitext(os.path.basename(title_or_path))[0] if is_path
+                 else title_or_path).strip()
+        own = os.path.normcase(os.path.abspath(title_or_path)) if is_path else None
+        matches = [m for m in title_archive.find(title)
+                   if not (own and m.get("url") and
+                           os.path.normcase(os.path.abspath(m["url"])) == own)]
+        if not matches:
+            return True
+        return messagebox.askyesno(
+            "Title already used",
+            f"\u201c{title}\u201d repeats a story title you've used:\n\n"
+            + _title_matches_text(matches)
+            + "\n\nUse it anyway? (No = go back and pick another title)",
+            icon="warning", parent=parent or self.root)
+
+    def _archive_saved_title(self, path: str) -> None:
+        """Add a saved caption's title (its file name) to the title archive,
+        unless turned off in File → Title Archive."""
+        title = os.path.splitext(os.path.basename(path))[0].strip()
+        self._story_title = title
+        if title and recent_store.get_setting("title_archive_on_save", True):
+            title_archive.add(title, url=os.path.abspath(path), source="Saved")
 
     def _record_used(self, output: str) -> None:
         """Log the current picture as used (Find Online's "Hide used"):
@@ -11837,6 +11893,18 @@ class CaptionApp:
         title_entry.pack(padx=12, pady=(0, 8), fill="x")
         title_entry.focus_set()
         title_entry.icursor("end")
+        # Title archive: say as you type when the title has been used before.
+        repeat_lbl = ttk.Label(dlg, text="", foreground="#c0392b", padding=(12, 0, 12, 4),
+                               wraplength=420, justify="left")
+        repeat_lbl.pack(anchor="w")
+
+        def _check_title(_e=None) -> None:
+            matches = title_archive.find(title_entry.get())
+            repeat_lbl.config(text="⚠ Already used: " + _title_matches_text(matches, 2)
+                              if matches else "")
+        title_entry.bind("<KeyRelease>", _check_title, add="+")
+        title_entry.bind("<<Paste>>", lambda _e: dlg.after(1, _check_title), add="+")
+        _check_title()
 
         ttk.Label(dlg, text="Description:", padding=(12, 0, 12, 2)).pack(anchor="w")
         desc_box = tk.Text(dlg, width=52, height=8, wrap="word", relief="solid", bd=1,
@@ -11935,6 +12003,9 @@ class CaptionApp:
             if not title:
                 messagebox.showwarning("Title Required", "Please enter a title.", parent=dlg)
                 return
+            if not self._title_repeat_ok(title, parent=dlg):
+                title_entry.focus_set()
+                return
             description = desc_box.get("1.0", "end-1c").strip()
             folder = folder_var.get()
             options = {
@@ -11995,11 +12066,13 @@ class CaptionApp:
         raw_text = self._get_caption_text().strip()
         if self._image_source_url:
             raw_text = f"Image Source: {self._image_source_url}\n\n{raw_text}"
-        prompt = self._da_send_prompt(_series_title(self._series) if self._series else "",
+        prompt = self._da_send_prompt(_series_title(self._series) if self._series
+                                      else getattr(self, "_story_title", "") or "",
                                       raw_text, offer_mp4=self._is_video)
         if prompt is None:
             return
         title, description, upload_format, self._da_pub_options = prompt
+        self._story_title = title
 
         self._da_in_progress = True
 
@@ -12117,6 +12190,9 @@ class CaptionApp:
         self._da_in_progress = False
         self._status.config(text=self._status.cget("text").replace(" [Uploading to Sta.sh…]", ""))
         log.info("DA_UPLOAD_DONE  stackid=%s", stackid)
+        title = getattr(self, "_story_title", "")
+        if title:
+            title_archive.add(title, source="DeviantArt (Sta.sh)")
         try:
             os.unlink(tmp_path)
         except OSError:
@@ -12166,6 +12242,8 @@ class CaptionApp:
 
         def _publish_done(url: str):
             log.info("DA_PUBLISH_DONE  url=%s", url)
+            if title:
+                title_archive.add(title, url=url, source="DeviantArt")
             pub_status.config(text=f"Published: {url}")
             pub_btn.pack_forget()
             webbrowser.open(url)
@@ -12283,6 +12361,178 @@ class CaptionApp:
     # File menu: recent files and projects (.ccproj)
     # ------------------------------------------------------------------
 
+    def _title_archive_dialog(self) -> None:
+        """File → Title Archive: every story title already used (imported
+        lists, the DA gallery, saves and uploads), with a checker so a new
+        caption doesn't repeat one."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Title Archive")
+        dlg.geometry("720x560")
+        dlg.minsize(560, 400)
+        dlg.transient(self.root)
+
+        top = ttk.Frame(dlg, padding=(12, 12, 12, 4))
+        top.pack(fill="x")
+        ttk.Label(top, text="Check a title:").pack(side="left")
+        query_var = tk.StringVar()
+        query = ttk.Entry(top, textvariable=query_var, width=44)
+        query.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        query.focus_set()
+        tooltip(query, "Type a title to see whether you've used it (or one very like it).\n"
+                       "The list below shows the matches.")
+        verdict = ttk.Label(dlg, text="", padding=(12, 0, 12, 6))
+        verdict.pack(anchor="w")
+
+        mid = ttk.Frame(dlg, padding=(12, 0, 12, 0))
+        mid.pack(fill="both", expand=True)
+        tree = ttk.Treeview(mid, columns=("title", "date", "source"), show="headings",
+                            selectmode="extended")
+        for col, label, width in (("title", "Title", 330), ("date", "Date", 140),
+                                  ("source", "Where from", 180)):
+            tree.heading(col, text=label)
+            tree.column(col, width=width, stretch=col == "title")
+        sb = ttk.Scrollbar(mid, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=sb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        rows: dict = {}
+
+        status = ttk.Label(dlg, text="", padding=(12, 4, 12, 0), foreground="#555")
+        status.pack(anchor="w")
+
+        def _refresh(_e=None) -> None:
+            tree.delete(*tree.get_children())
+            rows.clear()
+            q = query_var.get().strip()
+            everything = title_archive.entries()
+            if q:
+                matches = title_archive.find(q)
+                key = title_archive.normalize(q)
+                seen = {(m["title"], m.get("url")) for m in matches}
+                # Then titles that merely contain the words typed.
+                shown = matches + [e for e in everything if key and key in
+                                   title_archive.normalize(e["title"])
+                                   and (e["title"], e.get("url")) not in seen]
+                if matches:
+                    exact = any(m["exact"] for m in matches)
+                    verdict.config(text=("⚠ Already used" if exact else "⚠ Very close to a "
+                                         "title you've used") + " — pick another title.",
+                                   foreground="#c0392b")
+                else:
+                    verdict.config(text="✓ Not used yet.", foreground="#1e8449")
+            else:
+                shown = everything
+                verdict.config(text="")
+            for e in shown:
+                iid = tree.insert("", "end", values=(e["title"], (e.get("date") or "")[:16],
+                                                     e.get("source") or ""))
+                rows[iid] = e
+            n = len(everything)
+            status.config(text=f"{n} title{'s' if n != 1 else ''} in the archive"
+                               + (f" · {len(shown)} shown" if q else "")
+                               + " · double-click one to open its link")
+        query_var.trace_add("write", lambda *_: _refresh())
+
+        def _open_link(_e=None) -> None:
+            sel = tree.selection()
+            url = rows.get(sel[0], {}).get("url") if sel else ""
+            if url and url.startswith("http"):
+                webbrowser.open(url)
+            elif url and os.path.exists(url) and hasattr(os, "startfile"):
+                os.startfile(os.path.dirname(url))
+        tree.bind("<Double-1>", _open_link)
+
+        def _import() -> None:
+            path = filedialog.askopenfilename(
+                parent=dlg, title="Import a list of titles",
+                filetypes=[("Title lists", "*.xlsx *.csv *.txt"), ("Excel", "*.xlsx"),
+                           ("CSV", "*.csv"), ("Text, one title per line", "*.txt")])
+            if not path:
+                return
+            try:
+                items = title_archive.read_file(path)
+            except (OSError, ValueError) as e:
+                messagebox.showerror("Title Archive", f"Couldn't read that file:\n{e}",
+                                     parent=dlg)
+                return
+            added = title_archive.add_many(items)
+            _refresh()
+            status.config(text=f"Imported {added} new title{'s' if added != 1 else ''} "
+                               f"from {os.path.basename(path)} ({len(items) - added} "
+                               "already in the archive).")
+
+        def _from_da() -> None:
+            client_id = da_client.load_client_id()
+            if not client_id or not da_client.da_has_cached_token():
+                messagebox.showinfo("Title Archive", "Log in to DeviantArt first (DA Login), "
+                                    "then try again.", parent=dlg)
+                return
+            da_btn.config(state="disabled")
+            status.config(text="Reading your DeviantArt gallery…")
+
+            def _work() -> None:
+                try:
+                    token = da_client.da_ensure_silent_token(client_id)
+                    items = da_client.da_gallery_titles(
+                        token, progress=lambda n: self.root.after(
+                            0, lambda: dlg.winfo_exists() and status.config(
+                                text=f"Reading your DeviantArt gallery… {n} so far")))
+                    for it in items:
+                        it["source"] = "DeviantArt"
+                    added = title_archive.add_many(items)
+                    msg = (f"Added {added} new title{'s' if added != 1 else ''} from your "
+                           f"gallery ({len(items)} deviations).")
+                except Exception as e:
+                    log.info("TITLE_ARCHIVE_DA_ERROR  %s", e)
+                    msg = f"Couldn't read your gallery: {e} (try DA Login again)"
+
+                def _done() -> None:
+                    if dlg.winfo_exists():
+                        da_btn.config(state="normal")
+                        _refresh()
+                        status.config(text=msg)
+                self.root.after(0, _done)
+            threading.Thread(target=_work, daemon=True).start()
+
+        def _add() -> None:
+            title = simpledialog.askstring("Title Archive", "Title to add:", parent=dlg,
+                                           initialvalue=query_var.get().strip())
+            if title and title.strip():
+                title_archive.add(title.strip(), source="Added by hand")
+                _refresh()
+
+        def _remove() -> None:
+            picked = [rows[i] for i in tree.selection() if i in rows]
+            if not picked:
+                status.config(text="Select the titles to remove first.")
+                return
+            if not messagebox.askyesno("Title Archive", f"Remove {len(picked)} title"
+                                       f"{'s' if len(picked) != 1 else ''} from the archive?",
+                                       parent=dlg):
+                return
+            for e in picked:
+                title_archive.remove(e["title"], e.get("url") or "")
+            _refresh()
+
+        on_save = tk.BooleanVar(value=recent_store.get_setting("title_archive_on_save", True))
+        opts = ttk.Frame(dlg, padding=(12, 6, 12, 0))
+        opts.pack(fill="x")
+        ttk.Checkbutton(opts, text="Add a caption's title (its file name) when I save it",
+                        variable=on_save, command=lambda: recent_store.set_setting(
+                            "title_archive_on_save", on_save.get())).pack(anchor="w")
+
+        btns = ttk.Frame(dlg, padding=12)
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Import list…", command=_import).pack(side="left")
+        da_btn = ttk.Button(btns, text="Update from DeviantArt", command=_from_da)
+        da_btn.pack(side="left", padx=6)
+        tooltip(da_btn, "Adds the title of every deviation in your gallery.")
+        ttk.Button(btns, text="Add…", command=_add).pack(side="left")
+        ttk.Button(btns, text="Remove", command=_remove).pack(side="left", padx=6)
+        ttk.Button(btns, text="Close", command=dlg.destroy).pack(side="right")
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        _refresh()
+
     def _fill_file_menu(self) -> None:
         menu = self._file_menu
         menu.delete(0, "end")
@@ -12302,6 +12552,7 @@ class CaptionApp:
         menu.add_cascade(label="Recent Files", menu=recent)
         menu.add_command(label="Create Animation…", command=self._create_animation_dialog)
         menu.add_command(label="Comic Strip…", command=self._comic_dialog)
+        menu.add_command(label="Title Archive…", command=self._title_archive_dialog)
         menu.add_separator()
         menu.add_command(label="Open Project…", accelerator="Ctrl+Shift+O",
                          command=self._open_project)

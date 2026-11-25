@@ -71,3 +71,5 @@ tools/theme_art_src/
 # every image/GIF already used for a caption (personal; never reused)
 used_media.csv
 author_profiles.json
+# story titles already used (personal; File → Title Archive)
+title_archive.json

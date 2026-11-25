@@ -426,6 +426,40 @@ def da_gallery_folders(access_token: str) -> list:
     return folders
 
 
+def da_gallery_titles(access_token: str, progress=None) -> list:
+    """[{"title", "date", "url"}] of every deviation in the logged-in user's
+    gallery, for the title archive. Needs the "browse" scope. `progress(n)`
+    is called with the count so far."""
+    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": _UA}
+    api = "https://www.deviantart.com/api/v1/oauth2"
+    resp = requests.get(api + "/user/whoami", headers=headers, timeout=30)
+    resp.raise_for_status()
+    username = resp.json()["username"]
+    items, offset = [], 0
+    for _page in range(500):
+        for attempt in range(5):
+            resp = requests.get(api + "/gallery/all", headers=headers, timeout=30,
+                                params={"username": username, "offset": offset, "limit": 24,
+                                        "mature_content": "true"})
+            if resp.status_code != 429:
+                break
+            time.sleep(10 * (attempt + 1))      # rate limited: back off
+        resp.raise_for_status()
+        data = resp.json()
+        for d in data.get("results", []):
+            ts = int(d.get("published_time") or 0)
+            items.append({"title": d.get("title") or "", "url": d.get("url") or "",
+                          "date": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+                          if ts else ""})
+        if progress:
+            progress(len(items))
+        if not data.get("has_more"):
+            break
+        offset = data.get("next_offset") or offset + 24
+        time.sleep(0.5)
+    return items
+
+
 def da_stash_publish(access_token: str, stackid: str, options: Optional[dict] = None) -> str:
     """Publish a Sta.sh item to the gallery. Returns deviation URL. Marked
     mature unless options say otherwise — see publish_fields."""
