@@ -776,11 +776,32 @@ _PICTURE_CORE = (
     r"(?:\s+" + _PICTURE_WHERE + r")?"
     r"|(?:(?:shown|seen|depicted|pictured|visible)\s+)?in\s+(?:the|this)\s+image"
     r"(?:\s+" + _PICTURE_WHERE + r")?"
-    r"|(?:as\s+)?pictured(?:\s+" + _PICTURE_WHERE + r")?"
+    # "as pictured", "pictured above" — not "he pictured her" (imagined).
+    r"|as\s+pictured(?:\s+" + _PICTURE_WHERE + r")?|pictured\s+" + _PICTURE_WHERE
 )
-# ", as pictured," — set off by commas on both sides: the commas go too.
-_PICTURE_ASIDE = re.compile(r",\s*\b(?:" + _PICTURE_CORE + r")\b\s*,", re.I)
-_PICTURE_PHRASE = re.compile(r",?\s*\b(?:" + _PICTURE_CORE + r")\b", re.I)
+# "the necklace in the picture": caption talk — unless the story has a photo
+# of its own by then ("I'll send a pic... The woman in the photo had his
+# eyes"), or it's plainly one ("in the picture of her mom", "in the photo
+# she took").
+_PICTURE_BARE = (
+    r"(?:(?:shown|seen|depicted|visible)\s+)?in\s+the\s+(?:picture|photo|photograph|pic)"
+    r"(?!\s+(?:of|on|from|frame|album|booth)\b"
+    r"|\s+(?:that\s+|which\s+)?(?:he|she|they|I|we|you|my|his|her|their|our|mom|dad)\b)"
+    r"(?:\s+" + _PICTURE_WHERE + r")?"
+)
+_STORY_PHOTO = re.compile(r"\b(?:pics?|pictures?|photos?|photographs?|selfies?|cameras?|"
+                          r"snapshots?|polaroids?|snapped)\b", re.I)
+
+
+def _picture_patterns(core: str) -> tuple:
+    # ", as pictured," — set off by commas on both sides: the commas go too.
+    return (re.compile(r",\s*\b(?:" + core + r")\b\s*,", re.I),
+            re.compile(r",?\s*\b(?:" + core + r")\b", re.I))
+
+
+_PICTURE_ASIDE, _PICTURE_PHRASE = _picture_patterns(_PICTURE_CORE + "|" + _PICTURE_BARE)
+# Once the story has a photo of its own, "in the picture" is about that one.
+_PICTURE_ASIDE_STORY, _PICTURE_PHRASE_STORY = _picture_patterns(_PICTURE_CORE)
 _PICTURE_SENTENCE = re.compile(
     r"\b(?:caption(?:'s)?\s+(?:picture|photo|image)|the\s+(?:picture|photo|image|photograph)\s+"
     r"(?:shows|showed|depicts|depicted|captures|captured)|in\s+the\s+caption\b|"
@@ -789,8 +810,12 @@ _PICTURE_SENTENCE = re.compile(
 _SENTENCE_END = re.compile(r"[.!?…][\"”’')\]]*(?=\s)|\n")
 
 
-def _clean_sentence(sentence: str) -> str:
-    cleaned = _PICTURE_PHRASE.sub("", _PICTURE_ASIDE.sub("", sentence))
+def _clean_sentence(sentence: str, story_photo: bool = False) -> str:
+    """sentence without picture talk; story_photo: the story has already
+    mentioned a photo of its own."""
+    aside, phrase = ((_PICTURE_ASIDE_STORY, _PICTURE_PHRASE_STORY) if story_photo
+                     else (_PICTURE_ASIDE, _PICTURE_PHRASE))
+    cleaned = phrase.sub("", aside.sub("", sentence))
     if _PICTURE_SENTENCE.search(cleaned):
         # Keep its line break, if it ended one, so paragraphs don't merge.
         return "\n" if sentence.endswith("\n") else ""
@@ -808,6 +833,13 @@ def no_picture_talk(chunks: Iterator[str]) -> Iterator[str]:
     any talk about the caption's picture taken out."""
     buf = ""
     started = False
+    story_photo = False      # the story has mentioned a photo of its own
+
+    def _clean(sentence: str) -> str:
+        nonlocal story_photo
+        cleaned = _clean_sentence(sentence, story_photo)
+        story_photo = story_photo or bool(_STORY_PHOTO.search(cleaned))
+        return cleaned
 
     def _emit(text: str) -> str:
         nonlocal started
@@ -828,15 +860,15 @@ def no_picture_talk(chunks: Iterator[str]) -> Iterator[str]:
         ready, buf = buf[:last.end()], buf[last.end():]
         out, pos = [], 0
         for m in _SENTENCE_END.finditer(ready):
-            out.append(_clean_sentence(ready[pos:m.end()]))
+            out.append(_clean(ready[pos:m.end()]))
             pos = m.end()
         if ready[pos:]:
-            out.append(_clean_sentence(ready[pos:]))
+            out.append(_clean(ready[pos:]))
         text = _emit("".join(out))
         if text:
             yield text
     if buf:
-        text = _emit(_clean_sentence(buf))
+        text = _emit(_clean(buf))
         if text:
             yield text
 

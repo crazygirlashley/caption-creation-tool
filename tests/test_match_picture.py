@@ -155,9 +155,26 @@ class NoPictureTalkTests(unittest.TestCase):
         self.assertEqual(self.clean("This picture captures her new life.\n\nShe kissed him."),
                          "\n\nShe kissed him.".lstrip(" "))
 
+    def test_in_the_picture_is_cut(self):
+        self.assertEqual(
+            self.clean("It hugs my ass, and with the necklace in the picture that no one else "
+                       "sees, I look like a vision."),
+            "It hugs my ass, and with the necklace that no one else sees, I look like a vision.")
+        self.assertEqual(self.clean("The girl in the photo was me now."),
+                         "The girl was me now.")
+
+    def test_story_photo_mentioned_earlier_stays(self):
+        s = ("\"I'll send a pic,\" he texted. Luke waited, then a picture popped up. "
+             "The woman in the photo had Jason's eyes.")
+        self.assertEqual(self.clean(s), s)
+        self.assertEqual(self.clean("He closed his eyes and pictured his ex, Emma."),
+                         "He closed his eyes and pictured his ex, Emma.")
+
     def test_photos_inside_the_story_stay(self):
         for s in ("She looked at the photo on her desk and gasped.",
-                  "The picture on the wall showed her old self."):
+                  "The picture on the wall showed her old self.",
+                  "My face in the picture of my mom's wedding looked just like hers.",
+                  "She was smiling in the photo she took at the beach."):
             self.assertEqual(self.clean(s), s)
 
     def test_prompts_forbid_it(self):
