@@ -9,7 +9,7 @@ import caption_creator as cc  # noqa: E402
 
 COMMON = [("tg", 228), ("genderbender", 223), ("tgcaption", 162), ("xchange", 73),
           ("anime", 36), ("bimbofication", 31), ("magic", 28), ("tgcomic", 27),
-          ("schoolgirl", 5), ("bad tag!", 4)]
+          ("schoolgirl", 5), ("bad tag!", 4), ("tg_sequence", 3)]
 
 
 def _reply(text):
@@ -30,6 +30,13 @@ class SuggestTagsTests(unittest.TestCase):
         for bad in ("anime", "tgcomic", "schoolgirl", "bad tag!"):
             self.assertNotIn(bad, tags)
         self.assertEqual(tags[:3], ["tg", "genderbender", "tgcaption"])
+
+    def test_ai_cannot_pick_drawn_tags(self):
+        with _reply('["tgcomic", "tg_sequence", "anime", "magic"]'):
+            tags = ai_writer.suggest_tags("x", COMMON, {}, n=3)
+        self.assertEqual(tags[0], "magic")
+        for bad in ("tgcomic", "tg_sequence", "anime"):
+            self.assertNotIn(bad, tags)
 
     def test_plain_list_reply_is_fine(self):
         with _reply("magic, tgcaption"):

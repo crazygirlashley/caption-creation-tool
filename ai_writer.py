@@ -1022,6 +1022,15 @@ TAGS_SYSTEM_PROMPT = (
 )
 # A DeviantArt tag: letters, digits and underscores.
 _TAG_OK = re.compile(r"^[a-z0-9_]{2,50}$")
+# Tags for drawn work (comics, anime, drawn sequences) — a caption is a photo.
+_DRAWN_TAG = re.compile(r"anime|comic|manga|drawing|drawn|sequence|cartoon|hentai|^art$")
+
+
+def caption_tag_ok(tag: str) -> bool:
+    """A tag a photo/GIF TG caption can carry: a valid DeviantArt tag, not
+    one for drawn work and not one pointing to minors."""
+    return bool(_TAG_OK.match(tag) and not _DRAWN_TAG.search(tag)
+                and not content_rules.mentions_minor(tag))
 
 
 # DeviantArt takes up to 30 tags (da_client.clean_tags keeps 30).
@@ -1037,7 +1046,7 @@ def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS,
     story = story.strip()
     if not story:
         raise AIWriterError("Write (or paste) the story first — the tags come from it.")
-    vocab = [t for t, _n in common if _TAG_OK.match(t) and not content_rules.mentions_minor(t)]
+    vocab = [t for t, _n in common if caption_tag_ok(t)]
     if not vocab:
         raise AIWriterError("No list of common DeviantArt tags to pick from yet.")
     if len(story) > 4000:
@@ -1063,9 +1072,7 @@ def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS,
     for t in vocab:
         if len(out) >= n:
             break
-        if t not in out and t not in ("anime", "comic", "comics", "manga", "drawing",
-                                       "art", "sequence", "tgsequence", "tgcomic",
-                                       "tgcomics", "tfsequence"):
+        if t not in out:
             out.append(t)
     return out[:n]
 
