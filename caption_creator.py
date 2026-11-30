@@ -258,6 +258,8 @@ _WHATS_NEW = {
              "pick Steamy romance or Literary under Style"),
         ]),
         ("DeviantArt", [
+            ("Gallery folders", "publish to as many folders as you like, subfolders "
+             "included; premium and watchers-only folders are marked"),
             ("Suggest tags", "Send to DA can have your AI pick tags for the story from the "
              "ones TG caption posts on DeviantArt use most"),
             ("Description", "starts as \"Image Source: <link>\" (or \"AI generated\"), then "
@@ -381,7 +383,7 @@ _WHATS_NEW = {
         ]),
         ("Posting & saving", [
             ("DeviantArt", "posts are marked mature (choose strict or moderate and the "
-             "reasons), with tags, a gallery folder and AI / comment settings"),
+             "reasons), with tags, gallery folders and AI / comment settings"),
             ("Post to", "pick DeviantArt, Reddit or X and exports stay under that site's "
              "size limits; WebP stills"),
             ("Autosave", "if the app closes unexpectedly, your work is offered back next time"),
@@ -11923,7 +11925,7 @@ class CaptionApp:
     def _da_send_prompt(self, default_title: str, default_description: str,
                         offer_mp4: bool = False) -> Optional[tuple]:
         """Ask for a title (required), description, tags, how it's published
-        (mature rating, gallery folder, AI, comments) and — if offer_mp4 — an
+        (mature rating, gallery folders, AI, comments) and — if offer_mp4 — an
         upload format before uploading to DA.
         Returns (title, description, upload_format, publish_options) where
         upload_format is "mp4" or "gif", or None if the user cancelled.
@@ -12025,16 +12027,33 @@ class CaptionApp:
         for c, var in class_vars.items():
             ttk.Checkbutton(row, text=labels[c], variable=var).pack(side="left", padx=(0, 8))
 
+        # Gallery folders: any number, like DeviantArt's own submit page.
+        # None picked = DeviantArt's default (Featured).
         more = ttk.Frame(dlg)
         more.pack(fill="x", padx=12, pady=(0, 8))
-        ttk.Label(more, text="Gallery folder:").pack(side="left")
-        folder_var = tk.StringVar(value="Featured (default)")
-        folder_combo = ttk.Combobox(more, textvariable=folder_var, state="readonly", width=26,
-                                    values=["Featured (default)"])
-        folder_combo.pack(side="left", padx=6)
-        folder_note = ttk.Label(more, text="loading…", style="Muted.TLabel")
-        folder_note.pack(side="left")
-        folder_ids: dict = {}
+        head = ttk.Frame(more)
+        head.pack(fill="x")
+        ttk.Label(head, text="Gallery folders (click to pick one or more):").pack(side="left")
+        folder_note = ttk.Label(head, text="loading…", style="Muted.TLabel")
+        folder_note.pack(side="left", padx=6)
+        list_row = ttk.Frame(more)
+        list_row.pack(fill="x", pady=(2, 0))
+        folder_list = tk.Listbox(list_row, selectmode="multiple", height=6, exportselection=False,
+                                 activestyle="none", relief="solid", bd=1)
+        folder_scroll = ttk.Scrollbar(list_row, orient="vertical", command=folder_list.yview)
+        folder_list.config(yscrollcommand=folder_scroll.set)
+        folder_list.pack(side="left", fill="x", expand=True)
+        folder_scroll.pack(side="left", fill="y")
+        folder_picked = ttk.Label(more, text="", style="Muted.TLabel", wraplength=420,
+                                  justify="left")
+        folder_picked.pack(anchor="w")
+        folder_rows: list = []      # folder ids, one per listbox row
+
+        def _show_picked(_e=None) -> None:
+            names = [folder_list.get(i).strip() for i in folder_list.curselection()]
+            folder_picked.config(text=("In: " + ", ".join(names)) if names
+                                 else "None picked — DeviantArt puts it in Featured.")
+        folder_list.bind("<<ListboxSelect>>", _show_picked)
         flags = ttk.Frame(dlg)
         flags.pack(fill="x", padx=12, pady=(0, 8))
         ai_var = tk.BooleanVar(value=saved.get("ai_generated", False))
@@ -12047,7 +12066,7 @@ class CaptionApp:
             try:
                 client_id = da_client.load_client_id()
                 token = da_client.da_ensure_silent_token(client_id) if client_id else None
-                folders = da_client.da_gallery_folders(token) if token else None
+                folders = da_client.da_gallery_folder_list(token) if token else None
                 note = "" if folders is not None else "(log in to DA to choose)"
             except Exception as e:
                 log.info("DA_FOLDERS_UNAVAILABLE  %s", e)
@@ -12057,18 +12076,19 @@ class CaptionApp:
         def show_folders(folders: list, note: str) -> None:
             if not dlg.winfo_exists():
                 return
-            folder_ids.clear()
-            names = ["Featured (default)"]
-            for fid, name in folders:
-                if name.lower() == "featured":
-                    continue
-                label = name if name not in folder_ids else f"{name} ({fid[:6]})"
-                folder_ids[label] = fid
-                names.append(label)
-            folder_combo.config(values=names)
-            if saved.get("folder") in folder_ids:
-                folder_var.set(saved["folder"])
+            folder_list.delete(0, "end")
+            folder_rows.clear()
+            # Last time's picks (older versions saved one folder's name).
+            keep = set(saved.get("folders") or [])
+            for f in folders:
+                badge = {"paid": "  💲 premium", "watchers": "  👁 watchers only"}.get(
+                    f["premium"], "")
+                folder_list.insert("end", ("      " if f["parent"] else "") + f["name"] + badge)
+                folder_rows.append(f["id"])
+                if f["id"] in keep or (not keep and f["name"] == saved.get("folder")):
+                    folder_list.selection_set("end")
             folder_note.config(text=note)
+            _show_picked()
 
         threading.Thread(target=load_folders, daemon=True).start()
 
@@ -12093,20 +12113,21 @@ class CaptionApp:
                 title_entry.focus_set()
                 return
             description = desc_box.get("1.0", "end-1c").strip()
-            folder = folder_var.get()
+            picked = [folder_rows[i] for i in folder_list.curselection() if i < len(folder_rows)]
             options = {
                 "mature": mature_var.get(),
                 "mature_level": level_var.get(),
                 "mature_classes": [c for c, v in class_vars.items() if v.get()],
                 "tags": da_client.clean_tags(tags_var.get()),
-                "galleryids": [folder_ids[folder]] if folder in folder_ids else [],
+                "galleryids": picked,
                 "ai_generated": ai_var.get(),
                 "allow_comments": comments_var.get(),
             }
             self._da_last_tags = tags_var.get()
             recent_store.set_setting("da_publish", {
                 k: options[k] for k in ("mature", "mature_level", "mature_classes",
-                                        "ai_generated", "allow_comments")} | {"folder": folder})
+                                        "ai_generated", "allow_comments")}
+                | {"folders": picked})
             result[0] = (title, description, fmt_var.get(), options)
             dlg.destroy()
 
@@ -12298,7 +12319,9 @@ class CaptionApp:
             rating = "NOT marked mature"
         details = [rating]
         if options.get("galleryids"):
-            details.append("in your chosen gallery folder")
+            n = len(options["galleryids"])
+            details.append("in your chosen gallery folder" + ("s" if n > 1 else "")
+                           + (f" ({n})" if n > 1 else ""))
         if options.get("tags"):
             details.append(f"{len(options['tags'])} tags")
         if options.get("ai_generated"):

@@ -425,22 +425,43 @@ def publish_fields(stackid: str, options: Optional[dict] = None) -> list:
     return fields
 
 
-def da_gallery_folders(access_token: str) -> list:
-    """[(folderid, name)] of the logged-in user's gallery folders. Needs the
+def _folder_entries(raw: list, parent: str = "") -> list:
+    """Flatten DeviantArt folder objects (with their "subfolders") into
+    [{"id", "name", "parent", "premium"}] in gallery order, each subfolder
+    right after its parent. premium: "", "watchers" or "paid"."""
+    out = []
+    for f in raw or []:
+        if not f.get("folderid"):
+            continue
+        name = f.get("name") or "Untitled"
+        out.append({"id": f["folderid"], "name": name, "parent": parent,
+                    "premium": (f.get("premium_folder_data") or {}).get("type") or ""})
+        out += _folder_entries(f.get("subfolders"), name)
+    return out
+
+
+def da_gallery_folder_list(access_token: str) -> list:
+    """Every gallery folder of the logged-in user, subfolders included:
+    [{"id", "name", "parent", "premium"}] (see _folder_entries). Needs the
     "browse" scope — raises requests.HTTPError (403) for an older login."""
     headers = {"Authorization": f"Bearer {access_token}", "User-Agent": _UA}
-    folders, offset = [], 0
+    raw, offset = [], 0
     for _page in range(10):
         resp = requests.get(_DA_FOLDERS_URL, headers=headers, timeout=30,
                             params={"limit": 50, "offset": offset, "calculate_size": "false"})
         resp.raise_for_status()
         data = resp.json()
-        folders += [(f["folderid"], f.get("name") or "Untitled")
-                    for f in data.get("results", []) if f.get("folderid")]
+        raw += data.get("results", [])
         if not data.get("has_more"):
             break
         offset = data.get("next_offset") or offset + 50
-    return folders
+    return _folder_entries(raw)
+
+
+def da_gallery_folders(access_token: str) -> list:
+    """[(folderid, name)] of the logged-in user's gallery folders,
+    subfolders included."""
+    return [(f["id"], f["name"]) for f in da_gallery_folder_list(access_token)]
 
 
 def da_gallery_titles(access_token: str, progress=None) -> list:
