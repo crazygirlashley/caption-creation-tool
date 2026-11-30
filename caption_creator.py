@@ -598,6 +598,11 @@ _LARGE_MEDIA_WARN_BYTES = 400 * 1024 * 1024
 # DeviantArt's hard cap on a single upload — the estimated-size label and the
 # Save/Send-to-DA warnings below are both built around this figure.
 _DA_MAX_UPLOAD_BYTES = 80 * 1024 * 1024
+# DeviantArt also leaves an animated GIF blank (no preview, no file) when it
+# is too much picture: width x height x frames. Not documented — GIFs up to
+# ~470 million pixels went through and 600 million+ came up empty (2026), so
+# keep under 450 million.
+_DA_MAX_GIF_PIXELS = 450_000_000
 
 # How many frames to decode+encode as a sample when estimating the output
 # size of a still-deferred (large, not-yet-materialized) GIF/video — see
@@ -696,6 +701,28 @@ def _over_da_limit_msg(num_bytes: int) -> Optional[str]:
         return None
     return (f"This file is {_human_size(num_bytes)}, which exceeds DeviantArt's "
             f"{_human_size(_DA_MAX_UPLOAD_BYTES)} upload limit.")
+
+
+def _gif_pixels(path: str) -> int:
+    """Width x height x frames of a GIF file (0 if it isn't one)."""
+    try:
+        with Image.open(path) as im:
+            if im.format != "GIF":
+                return 0
+            return im.width * im.height * getattr(im, "n_frames", 1)
+    except Exception:
+        return 0
+
+
+def _over_da_gif_pixels_msg(path: str) -> Optional[str]:
+    """None if the GIF is within what DeviantArt processes, else a warning."""
+    px = _gif_pixels(path)
+    if px <= _DA_MAX_GIF_PIXELS:
+        return None
+    return (f"This GIF is {px / 1e6:.0f} million pixels across all its frames "
+            f"(width × height × frames). DeviantArt shows GIFs over about "
+            f"{_DA_MAX_GIF_PIXELS / 1e6:.0f} million as blank. Use Fit under 80 MB "
+            "first; it keeps the GIF under both limits.")
 
 
 def _pad_to_macro_block(arr: np.ndarray, block: int = 16) -> np.ndarray:
@@ -12100,11 +12127,13 @@ class CaptionApp:
         upload anyway); on a "no", cleans up tmp_path and _da_in_progress
         itself so callers can just return."""
         over_msg = _over_da_limit_msg(os.path.getsize(tmp_path))
+        if over_msg:
+            over_msg += "\nDeviantArt will likely reject this upload."
+        else:
+            over_msg = _over_da_gif_pixels_msg(tmp_path)
         if not over_msg:
             return True
-        proceed = messagebox.askyesno(
-            "File Too Large",
-            f"{over_msg}\nDeviantArt will likely reject this upload.\n\nUpload anyway?")
+        proceed = messagebox.askyesno("File Too Large", f"{over_msg}\n\nUpload anyway?")
         if proceed:
             return True
         self._da_in_progress = False
@@ -13282,6 +13311,7 @@ class CaptionApp:
         fw, fh = raw["frame_size"]
         current_pct = raw["output_size_pct"] if raw["output_override"] else None
         target = limit * 0.95  # headroom for sampling error
+        px_cap = _DA_MAX_GIF_PIXELS if self._site_var.get() == "DeviantArt" else None
 
         def _search() -> dict:
             """{"fit": (pct, colors, step)} when quality settings alone get
@@ -13302,46 +13332,64 @@ class CaptionApp:
                                  _retime_delays(_file_delays(deferred_path)[first:last + 1],
                                                 speed))
 
+            def real_step(step: int) -> int:
+                if src_durations:
+                    return step
+                # fps-timed: the export also drops frames above GIF's 50fps.
+                return step * max(1, math.ceil(fps / step / _GIF_MAX_FPS))
+
             def size_at(pct: int, colors: int, step: int = step0, frames_n: int = count) -> int:
                 kwargs, _ = _resolve_composite_kwargs(
                     dict(raw, output_override=True, output_size_pct=pct))
                 durs = _merge_delays(src_durations, step) if src_durations else None
-                if durs is None:
-                    # fps-timed: the export also drops frames above GIF's 50fps.
-                    step *= max(1, math.ceil(fps / step / _GIF_MAX_FPS))
+                step = real_step(step)
                 return _sampled_gif_bytes(src[::step], kwargs, durs, fps / step,
                                           colors if colors < 256 else None,
                                           math.ceil(frames_n / step), dither=is_video)
+
+            def pixels_at(pct: int, step: int = step0, frames_n: int = count) -> int:
+                kwargs, _ = _resolve_composite_kwargs(
+                    dict(raw, output_override=True, output_size_pct=pct))
+                tw, th = _panel_total_size(fw, fh, kwargs["cap_width"], kwargs["layout"])
+                _s, w, h = _output_scale(tw, th, True, pct)
+                return w * h * math.ceil(frames_n / real_step(step))
+
+            def fits(pct: int, colors: int, step: int = step0, frames_n: int = count) -> bool:
+                if px_cap and pixels_at(pct, step, frames_n) > px_cap:
+                    return False
+                return size_at(pct, colors, step, frames_n) <= target
 
             hi = current_pct
             if hi is None:
                 kwargs, _ = _resolve_composite_kwargs(raw)
                 hi = _default_output_pct(fw, fh, kwargs["cap_width"], kwargs["layout"])
-            if size_at(0, 256) <= target:
+            if fits(0, 256):
                 lo, best = 0, 0  # binary search the largest size that fits
                 while lo <= hi:
                     mid = (lo + hi) // 2
-                    if size_at(mid, 256) <= target:
+                    if fits(mid, 256):
                         best, lo = mid, mid + 1
                     else:
                         hi = mid - 1
                 return {"fit": (best, 256, step0)}
             for colors in (128, 96, 64, 48, 32):
-                if size_at(0, colors) <= target:
+                if fits(0, colors):
                     return {"fit": (0, colors, step0)}
             # Still too big: drop frames (whole clip, choppier) or shorten it
             # (smooth, less of it). Work out both so the user can choose.
             drop = None
             for step in range(step0 + 1, 5):
                 for colors in (256, 128, 64, 32):
-                    if size_at(0, colors, step) <= target:
+                    if fits(0, colors, step):
                         drop = (0, colors, step)
                         break
                 if drop:
                     break
             full = size_at(0, 32)
             keep = max(2, int(count * target / max(1, full) * 0.97))
-            while keep > 2 and size_at(0, 32, step0, keep) > target:
+            if px_cap:
+                keep = min(keep, max(2, int(count * px_cap / max(1, pixels_at(0)))))
+            while keep > 2 and not fits(0, 32, step0, keep):
                 keep = int(keep * 0.9)
             return {"drop": drop, "shorten": min(keep, count - 1)}
 
@@ -13386,7 +13434,8 @@ class CaptionApp:
 
     def _fit_fallback_choice(self, cap: str, drop: Optional[tuple], keep: int,
                              first: int, count: int) -> str:
-        """Even the smallest size at 32 colors is over the cap: ask whether
+        """Even the smallest size at 32 colors is over the cap (or, on
+        DeviantArt, still too many pixels x frames): ask whether
         to drop frames or shorten the clip. Returns "drop", "shorten" or
         "cancel"."""
         durs = (None if self._deferred_path else
@@ -13404,7 +13453,10 @@ class CaptionApp:
         body.pack(fill="both", expand=True)
         ttk.Label(body, wraplength=420, justify="left",
                   text=f"Even at the smallest size (1280×720) with 32 colors, this GIF is "
-                       f"still over {cap}. Two ways to get it under:").pack(anchor="w")
+                       f"still over {cap}"
+                       + (" or has too many frames for DeviantArt to show"
+                          if self._site_var.get() == "DeviantArt" else "")
+                       + ". Two ways to get it under:").pack(anchor="w")
         result = ["cancel"]
 
         def _pick(v: str) -> None:
