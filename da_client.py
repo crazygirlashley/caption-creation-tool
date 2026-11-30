@@ -309,6 +309,9 @@ def clean_tags(text) -> list:
     return out[:30]
 
 
+_UPLOAD_TIMEOUT = (180, 300)
+
+
 def da_stash_submit(access_token: str, file_path: str, title: str,
                      artist_comments: str = "", tags: Optional[list] = None) -> str:
     """Upload file to Sta.sh as a private submission. Returns the stackid (a
@@ -328,17 +331,31 @@ def da_stash_submit(access_token: str, file_path: str, title: str,
     delay = 1.0
     for attempt in range(3):
         log.info("Sta.sh submit attempt %d/3...", attempt + 1)
-        with open(file_path, "rb") as fh:
-            fname = os.path.basename(file_path)
-            resp = requests.post(
-                _DA_SUBMIT_URL,
-                headers=headers,
-                # /stash/submit's schema is additionalProperties:false and has no
-                # is_mature field — that's a /stash/publish-time attribute, not submit-time.
-                data=data,
-                files={"file": (fname, fh)},
-                timeout=60,
-            )
+        try:
+            with open(file_path, "rb") as fh:
+                fname = os.path.basename(file_path)
+                resp = requests.post(
+                    _DA_SUBMIT_URL,
+                    headers=headers,
+                    # /stash/submit's schema is additionalProperties:false and has no
+                    # is_mature field — that's a /stash/publish-time attribute, not submit-time.
+                    data=data,
+                    files={"file": (fname, fh)},
+                    # (connect, read): the connect value is also how long one write
+                    # of the upload may stall — an 80 MB GIF on a slow line needs room.
+                    timeout=_UPLOAD_TIMEOUT,
+                )
+        except requests.exceptions.ConnectionError as e:
+            # The file didn't finish sending (a dropped connection or a stalled
+            # write), so nothing was created on Sta.sh: safe to send it again.
+            # A read timeout after the whole file went up is not retried — that
+            # upload may have gone through.
+            if attempt == 2:
+                raise
+            log.warning("Upload interrupted (%s) — retrying in %.0fs...", e, delay)
+            time.sleep(delay)
+            delay *= 2
+            continue
         log.debug("Sta.sh response: HTTP %d", resp.status_code)
         if resp.status_code == 401:
             log.error("HTTP 401 Unauthorized — token may be expired or revoked. Try DA Login again.")
@@ -375,7 +392,7 @@ def da_stash_submit(access_token: str, file_path: str, title: str,
         out = StashId(str(data["stackid"]))
         out.itemid = str(data["itemid"]) if data.get("itemid") is not None else None
         return out
-    raise RuntimeError("DeviantArt upload failed after 3 attempts (rate limited).")
+    raise RuntimeError("DeviantArt upload failed after 3 attempts.")
 
 
 MATURE_LEVELS = ("strict", "moderate")
