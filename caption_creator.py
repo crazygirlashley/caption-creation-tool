@@ -8563,6 +8563,7 @@ class CaptionApp:
                 else "",
                 "scheduler": cfg.get("scheduler") if cfg.get("scheduler")
                 in image_gen.SCHEDULERS else "",
+                "launch": cfg.get("launch", ""),
                 "server_open": bool(cfg.get("server_open", True))}
 
     def _image_gen_dialog(self) -> None:
@@ -8746,7 +8747,8 @@ class CaptionApp:
                                 + ("…" if len(meta["prompt"]) > 140 else "") + "”")
                 sel_lbl.config(text=" · ".join(bits))
             else:
-                sel_lbl.config(text="Click a picture to select it; double-click to use it.")
+                sel_lbl.config(text="Click a picture to select it; double-click to use it "
+                                "(right-click for more).")
 
         def _refresh_gallery(select: Optional[str] = None) -> None:
             for w in grid.winfo_children():
@@ -8765,8 +8767,11 @@ class CaptionApp:
                                 bg=self.root.cget("bg"))
                 cell._path = path
                 cell.grid(row=i // cols, column=i % cols, padx=3, pady=3)
-                cell.bind("<Button-1>", lambda _e, p=path: _select(p))
+                cell.bind("<Button-1>", lambda _e, p=path, c=cell: (_select(p), c.focus_set()))
                 cell.bind("<Double-Button-1>", lambda _e, p=path: _use(p))
+                cell.bind("<Button-3>", lambda e, p=path: _gallery_menu(e, p))
+                cell.bind("<Delete>", lambda _e: _delete())
+                cell.bind("<Return>", lambda _e: _use())
             if len(files) > state["show"]:
                 more_btn.pack(pady=(4, 0))
             else:
@@ -8775,6 +8780,21 @@ class CaptionApp:
             _select(keep if keep in files else None)
         more_btn.config(command=lambda: (state.update(show=state["show"] + 24),
                                          _refresh_gallery()))
+
+        def _gallery_menu(e, path: str) -> None:
+            _select(path)
+            m = tk.Menu(tab, tearoff=0)
+            m.add_command(label="Use for this caption", command=_use)
+            if self._gallery_meta(path).get("prompt"):
+                m.add_command(label="Reuse its prompt", command=_reuse)
+            m.add_command(label="Show in folder", command=lambda: subprocess.Popen(
+                ["explorer", "/select,", os.path.normpath(path)]))
+            m.add_separator()
+            m.add_command(label="Delete…", command=_delete)
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
 
         def _use(path: Optional[str] = None) -> None:
             path = path or state["selected"]
@@ -8844,6 +8864,67 @@ class CaptionApp:
                                                              expand=True)
         connect_btn = ttk.Button(arow, text="Connect", style="Small.TButton")
         connect_btn.pack(side="left", padx=(6, 0))
+        r += 1
+        ttk.Label(srv, text="Start with:").grid(row=r, column=0, sticky="w", pady=(4, 0))
+        launch_row = ttk.Frame(srv)
+        launch_row.grid(row=r, column=1, sticky="ew", pady=(4, 0))
+        launch = {"path": cfg["launch"]}
+        launch_lbl = ttk.Label(launch_row, style="Muted.TLabel")
+        launch_lbl.pack(side="left")
+        start_btn = ttk.Button(launch_row, text="▶ Start", style="Small.TButton")
+        start_btn.pack(side="right")
+        tooltip(start_btn, "Start your server, then connect once it's up.")
+
+        def _show_launch() -> None:
+            launch_lbl.config(text=os.path.basename(launch["path"]) if launch["path"]
+                              else "(choose how to start your server →)")
+            start_btn.config(text="▶ Start" if launch["path"] else "Choose…")
+
+        def _start_server() -> None:
+            if not launch["path"] or not os.path.isfile(launch["path"]):
+                path = filedialog.askopenfilename(
+                    parent=tab, title="How your server starts (e.g. ComfyUI's run_cpu.bat, "
+                                      "run_nvidia_gpu.bat, or webui-user.bat)",
+                    filetypes=[("Start file", "*.bat *.cmd *.exe *.py"), ("All files", "*.*")])
+                if not path:
+                    return
+                launch["path"] = path
+                _show_launch()
+                _save_settings()
+            path = launch["path"]
+            try:
+                if path.lower().endswith(".py"):
+                    cmd = [sys.executable, path]
+                elif path.lower().endswith((".bat", ".cmd")):
+                    cmd = ["cmd", "/c", path]
+                else:
+                    cmd = [path]
+                subprocess.Popen(cmd, cwd=os.path.dirname(path),
+                                 creationflags=subprocess.CREATE_NEW_CONSOLE)
+            except OSError as e:
+                srv_status.config(text=f"⚠ Couldn't start it: {e}", foreground="#c0392b")
+                return
+            srv_status.config(text="Starting the server… (its own window opens; this can take "
+                                   "a minute)", foreground="")
+            started = time.time()
+
+            def _poll() -> None:
+                if not tab.winfo_exists():
+                    return
+                if state.get("connected"):
+                    return
+                if time.time() - started > 240:
+                    srv_status.config(text="⚠ The server didn't answer in 4 minutes — check "
+                                           "its window for errors.", foreground="#c0392b")
+                    return
+                _connect(quiet=True)
+                self.root.after(5000, _poll)
+            self.root.after(5000, _poll)
+        start_btn.config(command=_start_server)
+        launch_lbl.bind("<Double-Button-1>", lambda _e: (launch.update(path=""),
+                                                          _start_server()))
+        tooltip(launch_lbl, "Double-click to choose a different start file.")
+        _show_launch()
         r += 1
         srv_status = ttk.Label(srv, style="Muted.TLabel", wraplength=340, justify="left",
                                text="Start ComfyUI (or AUTOMATIC1111 / Forge with --api), "
@@ -9072,6 +9153,7 @@ class CaptionApp:
                 "steps": steps, "cfg": cfgv, "negative": neg_var.get(),
                 "allow_explicit": explicit_var.get(), "gif_workflow": gif_wf["path"],
                 "prompt": prompt_box.get("1.0", "end-1c"), "server_open": srv_open.get(),
+                "launch": launch["path"],
                 "sampler": "" if sampler_var.get() == "Auto" else sampler_var.get(),
                 "scheduler": "" if scheduler_var.get() == "Auto" else scheduler_var.get()})
 
@@ -9299,6 +9381,9 @@ class CaptionApp:
             threading.Thread(target=_work, daemon=True).start()
         gen_btn.config(command=_generate)
         stop_btn.config(command=lambda: state["cancel"] and state["cancel"].set())
+        prompt_box.bind("<Control-Return>",
+                        lambda _e: (gen_btn.instate(["!disabled"]) and _generate(), "break")[1])
+        tooltip(gen_btn, "Make the picture(s) — or press Ctrl+Enter in the description.")
 
         # Keep the settings when the app closes or the tab is left.
         tab.bind("<Unmap>", lambda _e: _save_settings(), add="+")
