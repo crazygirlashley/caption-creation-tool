@@ -290,7 +290,15 @@ text); pick an **X-Change pill** — color (Pink, Blue, Purple), duration
 Continue, Leash, Breeder and the rest of the X-Change wiki's list) — to have
 it write a proper X-Change story that follows that pill's rules; in the
 X-Change format the title then becomes the pill's name ("X-Change Plus
-Bimbo") and the pill color's preset is applied; pick **Author: <name>** under Style to
+Bimbo") and the pill color's preset is applied; or pick a **Genre** with its
+rules built in — **Auto Closet** (a smart wardrobe that scans, transforms and
+dresses whoever's inside: setup, outfit style, restore rule), **TG Glue**
+(anything glued on becomes real once it cures: setup, what's glued on, cure
+time), **Role Exchanger** (a supernatural entity that trades traits between
+people in its range: range, exchange, pace, minds) or **TG Virus** (an
+infection that changes your sex: direction, strain, origin, spread,
+incubation, pace, scale, cure, aftermath, format) — each option can be
+Random or left to the AI (Any); the same genre shapes AI pictures; pick **Author: <name>** under Style to
 write in a specific author's voice — **Authors…** lets you paste in their
 stories (or add .txt files), has your AI build a style profile from them
 (editable; kept on your computer in `author_profiles.json`), and then writes
@@ -541,6 +549,7 @@ caption-creation-tool/
 ├── comic.py                  # Comic Strip: panel layout, narration boxes, speech bubbles
 ├── comfy_client.py           # AI video through a ComfyUI server (image-to-video workflows)
 ├── image_gen.py              # AI pictures/GIFs via ComfyUI or AUTOMATIC1111/Forge (PC presets, adult-only checks)
+├── genres/                   # Built-in story genres: Auto Closet, TG Glue, Role Exchanger, TG Virus (one module each)
 ├── content_rules.py          # What the AI features may make (explicit adults yes, minors never)
 ├── da_client.py              # DeviantArt API client (OAuth2 PKCE, Sta.sh upload)
 ├── wallpaper.py              # App background image/GIF rendering (fit / tile / dim)

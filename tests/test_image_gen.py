@@ -118,5 +118,21 @@ class GenerateTests(unittest.TestCase):
                          "photo, woman, red dress")
 
 
+class GenreImageTests(unittest.TestCase):
+    def test_tags_and_subject_in_the_prompt(self):
+        pos, _neg = image_gen.full_prompts("red dress", "", False, subject="man",
+                                           tags="pill box")
+        self.assertTrue(pos.startswith("adult man"))
+        self.assertTrue(pos.endswith("pill box"))
+        pos2, _n = image_gen.full_prompts("pill box on table", "", False, tags="pill box")
+        self.assertEqual(pos2.count("pill box"), 1)
+
+    def test_story_prompt_request_carries_the_genre(self):
+        msgs = image_gen.prompt_from_story_messages("story", hint="Show the closet.",
+                                                    subject="man")
+        self.assertIn("adult man", msgs[0]["content"])
+        self.assertIn("Show the closet.", msgs[0]["content"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -75,6 +75,10 @@ _A1111_SCHEDULER = {"karras": "Karras", "normal": "Automatic", "exponential": "E
 ADULT_POSITIVE = "adult woman, 25 years old"
 
 
+def adult_positive(subject: str = "woman") -> str:
+    return "adult man, 25 years old" if subject == "man" else ADULT_POSITIVE
+
+
 def size_for(preset: str, shape: str) -> tuple:
     """(width, height) for a preset and shape; multiples of 64."""
     p = PRESETS.get(preset, PRESETS["light"])
@@ -132,10 +136,14 @@ def check_prompt(prompt: str) -> None:
                             "Describe an original person instead.")
 
 
-def full_prompts(prompt: str, negative: str, allow_explicit: bool) -> tuple:
-    """(positive, negative) as sent: "adult" added up front; minors (and,
-    unless allowed, explicit content) added to the negative prompt."""
-    pos = f"{ADULT_POSITIVE}, {prompt.strip()}"
+def full_prompts(prompt: str, negative: str, allow_explicit: bool, subject: str = "woman",
+                 tags: str = "") -> tuple:
+    """(positive, negative) as sent: "adult" added up front, then the
+    prompt, then the genre's tags (if any, and not already there); minors
+    (and, unless allowed, explicit content) added to the negative prompt."""
+    pos = f"{adult_positive(subject)}, {prompt.strip()}"
+    if tags.strip() and tags.strip().lower() not in prompt.lower():
+        pos += f", {tags.strip()}"
     safety = content_rules.video_negative(allow_explicit)
     neg = ", ".join(t for t in (negative.strip().strip(","), safety) if t)
     return pos, neg
@@ -265,6 +273,7 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
              preset: str = "light", shape: str = "Portrait", count: int = 1,
              steps: Optional[int] = None, cfg: Optional[float] = None,
              allow_explicit: bool = False, gif_workflow: str = "",
+             subject: str = "woman", tags: str = "",
              progress: ProgressFn = lambda s: None,
              cancel: Optional[threading.Event] = None, seed: Optional[int] = None) -> list:
     """Make the picture(s). Returns a list of results, each a list of PIL
@@ -280,7 +289,7 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
     cfg = float(cfg if cfg is not None else p["cfg"])
     count = max(1, min(4, int(count)))
     seed = random.randrange(2 ** 32) if seed is None else seed
-    pos, neg = full_prompts(prompt, negative, allow_explicit)
+    pos, neg = full_prompts(prompt, negative, allow_explicit, subject, tags)
     progress("Starting…")
     if gif_workflow:
         if backend != COMFY:
@@ -317,18 +326,23 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
 
 PROMPT_SYSTEM = (
     "You turn a TG caption story into a prompt for an image model (Stable Diffusion). "
-    "Describe ONE adult woman as she is at the end of the story (after her change): age 21 "
-    "to 40, body, hair, face, expression, outfit (or lack of it), pose, and the setting and "
-    "lighting. Comma-separated tags and short phrases, most important first, under 70 words. "
-    "Photo style: \"photo, realistic\". Never mention anyone under 18, a real celebrity, or "
-    "the story's plot, names or dialogue. Reply with only the prompt.")
+    "Describe ONE adult {subject} as {pronoun} is at the end of the story (after the change): "
+    "age 21 to 40, body, hair, face, expression, outfit (or lack of it), pose, and the "
+    "setting and lighting. Comma-separated tags and short phrases, most important first, "
+    "under 70 words. Photo style: \"photo, realistic\". Never mention anyone under 18, a "
+    "real celebrity, or the story's plot, names or dialogue. Reply with only the prompt.")
 
 
-def prompt_from_story_messages(story: str) -> list:
+def prompt_from_story_messages(story: str, hint: str = "", subject: str = "woman") -> list:
+    """hint: the genre's picture guide (genres.image_hint)."""
     story = story.strip()
     if len(story) > 3500:
         story = story[:1200] + "\n…\n" + story[-2200:]
-    return [{"role": "system", "content": PROMPT_SYSTEM},
+    system = PROMPT_SYSTEM.format(subject="man" if subject == "man" else "woman",
+                                  pronoun="he" if subject == "man" else "she")
+    if hint:
+        system += " The story's genre shapes the picture: " + hint
+    return [{"role": "system", "content": system},
             {"role": "user", "content": f"Story:\n{story}"}]
 
 

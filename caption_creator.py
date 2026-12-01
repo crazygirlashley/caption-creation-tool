@@ -38,6 +38,7 @@ except ImportError:  # pragma: no cover
 import ai_writer
 import animate
 import comfy_client
+import genres
 import image_gen
 import comic
 import content_rules
@@ -242,12 +243,22 @@ def _title_matches_text(matches: list, limit: int = 5) -> str:
 # Release notes for the "What's new" window: version -> [(section, [(name, text)])].
 _WHATS_NEW = {
     "1.3.0": [
+        ("AI writing", [
+            ("Genres", "Write with AI has a Genre choice with each genre's rules built in, and "
+             "options for the story: Auto Closet (the smart wardrobe that scans, transforms "
+             "and dresses whoever's inside), TG Glue (anything glued on becomes real once it "
+             "cures), Role Exchanger (an entity that trades traits between people in its "
+             "range) and TG Virus (an infection that changes your sex)"),
+        ]),
         ("AI pictures", [
             ("AI Picture / GIF", "File → AI Picture / GIF… makes the caption's picture with "
              "Stable Diffusion on your own PC (ComfyUI or AUTOMATIC1111 / Forge), with any "
              "model you install — presets for PCs without a graphics card up to big ones"),
             ("From my story", "your AI writer turns the story into the picture prompt"),
             ("GIFs", "from your own ComfyUI AnimateDiff workflow"),
+            ("Genres", "pick the story's genre and the picture fits it — the Auto Closet's "
+             "wardrobe and outfit, a TG Virus quarantine room, an X-Change pill box, TG Glue "
+             "curing, the Role Exchanger's eerie shimmer"),
             ("Adults only", "prompts about anyone under 18 or naming a celebrity are refused, "
              "and every result is checked by the picture model before you see it"),
         ]),
@@ -6723,8 +6734,10 @@ class CaptionApp:
 
         # X-Change: write it as an X-Change pill story. A pill is Color +
         # Duration + Flavor, with the rules from the X-Change wiki.
-        xc_row = ttk.Frame(body)
-        xc_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        genre_wrap = ttk.Frame(body)        # X-Change row, then the Genre row
+        genre_wrap.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        xc_row = ttk.Frame(genre_wrap)
+        xc_row.pack(fill="x")
         last = getattr(self, "_ai_last_xchange", None) or {
             "color": "Pink", "duration": "Basic", "flavor": ""}
         in_xc = self._format_var.get() == "X-Change"
@@ -6755,6 +6768,47 @@ class CaptionApp:
                 b.config(state="readonly" if on else "disabled")
         xc_color.trace_add("write", _sync_xc)
         _sync_xc()
+
+        # Other built-in genres (ai_writer.GENRES): the genre's world rules
+        # always go to the AI; its options shape this story.
+        g_row = ttk.Frame(genre_wrap)
+        g_row.pack(fill="x", pady=(6, 0))
+        last_g = getattr(self, "_ai_last_genre", None) or {}
+        ttk.Label(g_row, text="Genre:").pack(side="left")
+        genre_var = tk.StringVar(value=last_g.get("name") or "None")
+        genre_box = ttk.Combobox(g_row, textvariable=genre_var, state="readonly", width=12,
+                                 values=["None"] + list(ai_writer.GENRES))
+        tooltip(genre_box, "Write a story in a built-in TG genre. Auto Closet: a smart\n"
+                           "wardrobe that scans, transforms and dresses whoever's inside.").pack(
+            side="left", padx=(6, 0))
+        g_opts = ttk.Frame(g_row)
+        g_opts.pack(side="left")
+        g_vars: dict = {}
+
+        def _sync_genre(*_a) -> None:
+            for w in g_opts.winfo_children():
+                w.destroy()
+            g_vars.clear()
+            name = genre_var.get()
+            if name not in ai_writer.GENRES:
+                return
+            if xc_color.get() in ai_writer.XCHANGE_COLORS:
+                xc_color.set("None")          # one genre at a time
+            for key, (label, table) in ai_writer.GENRES[name][1].items():
+                ttk.Label(g_opts, text=label + ":").pack(side="left", padx=(8, 2))
+                var = tk.StringVar(value=last_g.get(key) if last_g.get("name") == name
+                                   and last_g.get(key) else ai_writer.RANDOM)
+                ttk.Combobox(g_opts, textvariable=var, state="readonly",
+                             width=max(9, min(20, max(len(k) for k in table))),
+                             values=[ai_writer.RANDOM, "Any"] + list(table)).pack(side="left")
+                g_vars[key] = var
+        genre_var.trace_add("write", _sync_genre)
+
+        def _xc_clears_genre(*_a) -> None:
+            if xc_color.get() in ai_writer.XCHANGE_COLORS and genre_var.get() != "None":
+                genre_var.set("None")
+        xc_color.trace_add("write", _xc_clears_genre)
+        _sync_genre()
 
         # The picture: a vision model describes it (editable) and the story
         # is written to fit.
@@ -6951,6 +7005,12 @@ class CaptionApp:
                            "flavor": flavor if flavor in ai_writer.XCHANGE_FLAVORS else ""}
                 self._ai_last_xchange = xchange
             state["xchange"] = xchange
+            genre = None
+            if not xchange and genre_var.get() in ai_writer.GENRES:
+                genre = {"name": genre_var.get()}
+                genre.update({k: ("" if v.get() == "Any" else v.get())
+                              for k, v in g_vars.items()})
+                self._ai_last_genre = genre
             # The whole run (clear + every streamed chunk) is one undo step,
             # written into whichever caption editor is showing.
             target = self._text_target()
@@ -6972,7 +7032,8 @@ class CaptionApp:
                 err, blocked = None, False
                 try:
                     for chunk in ai_writer.stream_story(prompt, words, settings, cancel,
-                                                        picture=picture, xchange=xchange):
+                                                        picture=picture, xchange=xchange,
+                                                        genre=genre):
                         self.root.after(0, lambda c=chunk: _append(c))
                 except (ai_writer.ContentBlocked, ai_writer.Garbled) as e:
                     # Either way, what was written is taken back.
@@ -8622,9 +8683,33 @@ class CaptionApp:
         neg_var = tk.StringVar(value=cfg["negative"])
         ttk.Entry(body, textvariable=neg_var).grid(row=8, column=1, columnspan=3, sticky="ew",
                                                    pady=2)
+        # The story's genre shapes the picture (genres.image_hint): the AI
+        # writer's prompt and a few tags. Starts on the genre last used in
+        # Write with AI.
+        g_row = ttk.Frame(body)
+        g_row.grid(row=9, column=1, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(body, text="Genre:").grid(row=9, column=0, sticky="w", pady=(4, 0))
+        last_pill = getattr(self, "_ai_last_xchange", None)
+        last_genre = getattr(self, "_ai_last_genre", None)
+        start = (last_genre or {}).get("name") or ("X-Change" if last_pill else "None")
+        gen_genre_var = tk.StringVar(value=start)
+        tooltip(ttk.Combobox(g_row, textvariable=gen_genre_var, state="readonly", width=14,
+                             values=["None", "X-Change"] + list(ai_writer.GENRES)),
+                "The picture fits the genre: an Auto Closet's high-tech wardrobe and "
+                "outfit,\na TG Virus quarantine room, an X-Change pill box… (and a man for a "
+                "Blue pill\nor a female-to-male virus).").pack(side="left")
+
+        def _genre() -> Optional[dict]:
+            name = gen_genre_var.get()
+            if name == "X-Change":
+                return dict(last_pill or {"color": "Pink"}, name="X-Change")
+            if name in ai_writer.GENRES:
+                return dict(last_genre or {}, name=name) if (last_genre or {}).get(
+                    "name") == name else {"name": name}
+            return None
         explicit_var = tk.BooleanVar(value=cfg["allow_explicit"])
-        ttk.Checkbutton(body, text="Allow explicit content (porn)", variable=explicit_var).grid(
-            row=9, column=1, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(g_row, text="Allow explicit content (porn)",
+                        variable=explicit_var).pack(side="left", padx=(14, 0))
         ttk.Label(body, style="Muted.TLabel", wraplength=520, justify="left", text=(
             "Adults only: \"adult\" is added to every prompt and minors to everything left "
             "out; prompts that mention anyone under 18 or name a celebrity are refused; and "
@@ -8699,11 +8784,13 @@ class CaptionApp:
                                     parent=win)
                 return
             story_btn.config(state="disabled")
+            genre = _genre()
             status.config(text="Your AI writer is describing the picture…", foreground="")
 
             def _work() -> None:
                 try:
-                    text, err = ai_writer.image_prompt(story, ai_writer.load_settings()), None
+                    text, err = ai_writer.image_prompt(story, ai_writer.load_settings(),
+                                                       genre=genre), None
                 except ai_writer.AIWriterError as e:
                     text, err = None, str(e)
 
@@ -8782,6 +8869,7 @@ class CaptionApp:
                        shape=shape_var.get(), count=count_var.get(), steps=steps_var.get(),
                        cfg=cfg_var.get(), allow_explicit=explicit_var.get(),
                        gif_workflow=gif_wf["path"] if kind_var.get() == "gif" else "")
+            _hint, job["tags"], job["subject"] = genres.image_hint(_genre())
 
             def _progress(text: str) -> None:
                 _ui(lambda: status.config(text=text, foreground=""))
@@ -8794,7 +8882,8 @@ class CaptionApp:
                         job["negative"], preset=job["preset"], shape=job["shape"],
                         count=job["count"], steps=job["steps"], cfg=job["cfg"],
                         allow_explicit=job["allow_explicit"],
-                        gif_workflow=job["gif_workflow"], progress=_progress, cancel=cancel)
+                        gif_workflow=job["gif_workflow"], subject=job["subject"],
+                        tags=job["tags"], progress=_progress, cancel=cancel)
                     settings = ai_writer.load_settings()
                     for frames, durations in out:
                         if settings.get("vision_model"):

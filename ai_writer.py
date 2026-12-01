@@ -9,6 +9,7 @@ CaptionApp dialog and the tests share it.
 
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -117,6 +118,11 @@ XCHANGE_FLAVORS = {
     "Bull": "(needs a penis) greatly increased potency",
     "Sissy": "(needs a penis) you can only get hard or climax through anal sex",
 }
+
+
+# The other built-in genres (Auto Closet, TG Glue, Role Exchanger, TG Virus):
+# one module each in genres/.
+from genres import GENRES, RANDOM, genre_guide  # noqa: E402,F401
 
 
 def xchange_title(pill: dict) -> str:
@@ -479,7 +485,8 @@ def _notes_without_camera(picture: str) -> str:
 
 
 def build_messages(prompt: str, words: int, picture: str = "",
-                   style: str = DEFAULT_STYLE, xchange: Optional[dict] = None) -> list:
+                   style: str = DEFAULT_STYLE, xchange: Optional[dict] = None,
+                   genre: Optional[dict] = None) -> list:
     """`picture` is a description of the caption's image, if there is one,
     so the story can match who and what is in it. `style`: a key of STYLES.
     `xchange`: a pill ({"color", "duration", "flavor"}) to write an X-Change
@@ -487,6 +494,8 @@ def build_messages(prompt: str, words: int, picture: str = "",
     user = prompt.strip()
     if xchange:
         user = xchange_guide(xchange) + "\n\n" + user
+    elif genre_guide(genre):
+        user = genre_guide(genre) + "\n\n" + user
     if picture.strip():
         note = ""
         if picture_may_show_minor(picture):
@@ -1077,14 +1086,18 @@ def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS,
     return out[:n]
 
 
-def image_prompt(story: str, settings: dict, cancel: Optional[threading.Event] = None) -> str:
+def image_prompt(story: str, settings: dict, cancel: Optional[threading.Event] = None,
+                 genre: Optional[dict] = None) -> str:
     """A Stable Diffusion prompt for a picture of the story's woman as she
     is at the end (image_gen.PROMPT_SYSTEM). Raises ContentBlocked when the
     reply mentions a minor or pairs one with sexual content."""
     import image_gen
     if not story.strip():
         raise AIWriterError("Write (or paste) the story first — the picture comes from it.")
-    text = "".join(_stream_chat(image_gen.prompt_from_story_messages(story), 200, settings,
+    import genres
+    hint, _tags, subject = genres.image_hint(genre)
+    text = "".join(_stream_chat(image_gen.prompt_from_story_messages(story, hint, subject), 200,
+                                settings,
                                 cancel, timeout=240, temperature=0.4))
     prompt = image_gen.clean_prompt(text)
     if content_rules.mentions_minor(prompt) or content_rules.blocked_reason(prompt):
@@ -1113,14 +1126,15 @@ def one_block(chunks: Iterator[str]) -> Iterator[str]:
 def stream_story(prompt: str, words: int, settings: dict,
                  cancel: Optional[threading.Event] = None,
                  timeout: float = 300.0, picture: str = "",
-                 xchange: Optional[dict] = None) -> Iterator[str]:
+                 xchange: Optional[dict] = None,
+                 genre: Optional[dict] = None) -> Iterator[str]:
     """Yield the story text as it streams from POST /chat/completions. A
     picture flagged as maybe showing a minor keeps the story non-sexual: a
     sexual request is refused and a reply that turns sexual is stopped."""
     minor = picture_may_show_minor(picture)
     check_request(prompt, picture, minor_context=minor)
     style = settings.get("style") or DEFAULT_STYLE
-    messages = build_messages(prompt, words, picture, style, xchange)
+    messages = build_messages(prompt, words, picture, style, xchange, genre)
     yield from one_block(no_picture_talk(_not_garbled(_guarded(
         _stream_chat(messages, int(words * 2.5) + 200, settings, cancel, timeout=timeout),
         minor_context=minor))))
