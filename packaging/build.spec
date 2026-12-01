@@ -38,8 +38,8 @@ _ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
 ffmpeg_binaries = [(_ffmpeg_exe, os.path.join("imageio_ffmpeg", "binaries"))]
 
 # --- Data bundled read-only alongside the app (see app_paths.RESOURCE_DIR):
-# the 4 built-in formats (seeded into a writable formats/ on first run by
-# _ensure_formats_seeded), the 2 built-in themes (same seeding pattern via
+# the built-in formats (seeded into a writable formats/ on first run by
+# _ensure_formats_seeded), the built-in themes (same seeding pattern via
 # themes._ensure_themes_seeded), the logo/icon images, the spellchecker's
 # wordlists and the celebrity list "Find Online" filters with. ---
 datas = [

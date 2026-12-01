@@ -512,12 +512,6 @@ def da_gallery_folder_list(access_token: str) -> list:
     return _folder_entries(raw)
 
 
-def da_gallery_folders(access_token: str) -> list:
-    """[(folderid, name)] of the logged-in user's gallery folders,
-    subfolders included."""
-    return [(f["id"], f["name"]) for f in da_gallery_folder_list(access_token)]
-
-
 def da_gallery_titles(access_token: str, progress=None) -> list:
     """[{"title", "date", "url"}] of every deviation in the logged-in user's
     gallery, for the title archive. Needs the "browse" scope. `progress(n)`

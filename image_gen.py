@@ -338,16 +338,6 @@ def model_dir(models_root: str, backend: str, kind: str) -> str:
     return os.path.join(models_root, MODEL_SUBDIRS.get(backend, MODEL_SUBDIRS[COMFY])[kind])
 
 
-def local_files(folder: str) -> list:
-    """Model / LoRA files in a folder (name, size in bytes), newest first."""
-    import os
-    if not folder or not os.path.isdir(folder):
-        return []
-    out = [(f, os.path.getsize(os.path.join(folder, f))) for f in os.listdir(folder)
-           if f.lower().endswith((".safetensors", ".ckpt", ".pt", ".gguf"))]
-    return sorted(out, key=lambda x: -os.path.getmtime(os.path.join(folder, x[0])))
-
-
 def _download_name(url: str, resp) -> str:
     cd = resp.headers.get("content-disposition", "")
     m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', cd, re.I)
