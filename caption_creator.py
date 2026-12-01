@@ -6790,8 +6790,10 @@ class CaptionApp:
         tooltip(genre_box, "Write a story in a built-in TG genre. Auto Closet: a smart\n"
                            "wardrobe that scans, transforms and dresses whoever's inside.").pack(
             side="left", padx=(6, 0))
-        g_opts = ttk.Frame(g_row)
-        g_opts.pack(side="left")
+        # The genre's options: a grid under the Genre row, three to a line, so
+        # a genre with many options (TG Virus has ten) doesn't stretch the window.
+        g_opts = ttk.Frame(genre_wrap)
+        g_opts.pack(fill="x", pady=(2, 0))
         g_vars: dict = {}
 
         def _sync_genre(*_a) -> None:
@@ -6803,13 +6805,16 @@ class CaptionApp:
                 return
             if xc_color.get() in ai_writer.XCHANGE_COLORS:
                 xc_color.set("None")          # one genre at a time
-            for key, (label, table) in ai_writer.GENRES[name][1].items():
-                ttk.Label(g_opts, text=label + ":").pack(side="left", padx=(8, 2))
+            for i, (key, (label, table)) in enumerate(ai_writer.GENRES[name][1].items()):
+                row, col = divmod(i, 3)
+                ttk.Label(g_opts, text=label + ":").grid(row=row, column=col * 2, sticky="e",
+                                                        padx=(8 if col else 0, 2), pady=1)
                 var = tk.StringVar(value=last_g.get(key) if last_g.get("name") == name
                                    and last_g.get(key) else ai_writer.RANDOM)
-                ttk.Combobox(g_opts, textvariable=var, state="readonly",
-                             width=max(9, min(20, max(len(k) for k in table))),
-                             values=[ai_writer.RANDOM, "Any"] + list(table)).pack(side="left")
+                tooltip(ttk.Combobox(g_opts, textvariable=var, state="readonly", width=16,
+                                     values=[ai_writer.RANDOM, "Any"] + list(table)),
+                        "Random: picked for you each time.  Any: left to the AI.").grid(
+                    row=row, column=col * 2 + 1, sticky="w", pady=1)
                 g_vars[key] = var
         genre_var.trace_add("write", _sync_genre)
 
