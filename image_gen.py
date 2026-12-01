@@ -69,7 +69,10 @@ PRESETS = {
 SHAPES = ("Portrait", "Square", "Landscape")
 # ComfyUI sampler/scheduler -> AUTOMATIC1111 names.
 _A1111_SAMPLER = {"euler_ancestral": "Euler a", "euler": "Euler", "dpmpp_2m": "DPM++ 2M",
-                  "dpmpp_2m_sde": "DPM++ 2M SDE", "dpmpp_sde": "DPM++ SDE"}
+                  "dpmpp_2m_sde": "DPM++ 2M SDE", "dpmpp_sde": "DPM++ SDE", "lcm": "LCM"}
+# Sampler choices offered (ComfyUI names). "lcm" is for LCM models / the LCM LoRA.
+SAMPLERS = ("euler_ancestral", "euler", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_sde", "lcm")
+SCHEDULERS = ("normal", "karras", "exponential", "sgm_uniform")
 _A1111_SCHEDULER = {"karras": "Karras", "normal": "Automatic", "exponential": "Exponential"}
 
 ADULT_POSITIVE = "adult woman, 25 years old"
@@ -397,6 +400,7 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
              steps: Optional[int] = None, cfg: Optional[float] = None,
              allow_explicit: bool = False, gif_workflow: str = "",
              subject: str = "woman", tags: str = "", loras: Optional[list] = None,
+             sampler: str = "", scheduler: str = "",
              progress: ProgressFn = lambda s: None,
              cancel: Optional[threading.Event] = None, seed: Optional[int] = None) -> list:
     """Make the picture(s). Returns a list of results, each a list of PIL
@@ -406,7 +410,11 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
     check_prompt(prompt)
     if not model and not gif_workflow:
         raise ImageGenError("Choose a model first.")
-    p = PRESETS.get(preset, PRESETS["light"])
+    p = dict(PRESETS.get(preset, PRESETS["light"]))
+    if sampler in SAMPLERS:
+        p["sampler"] = sampler
+    if scheduler in SCHEDULERS:
+        p["scheduler"] = scheduler
     width, height = size_for(preset, shape)
     steps = int(steps or p["steps"])
     cfg = float(cfg if cfg is not None else p["cfg"])

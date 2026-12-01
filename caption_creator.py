@@ -8559,6 +8559,10 @@ class CaptionApp:
                 "allow_explicit": bool(cfg.get("allow_explicit", False)),
                 "gif_workflow": wf if wf and os.path.isfile(wf) else "",
                 "prompt": cfg.get("prompt", ""),
+                "sampler": cfg.get("sampler") if cfg.get("sampler") in image_gen.SAMPLERS
+                else "",
+                "scheduler": cfg.get("scheduler") if cfg.get("scheduler")
+                in image_gen.SCHEDULERS else "",
                 "server_open": bool(cfg.get("server_open", True))}
 
     def _image_gen_dialog(self) -> None:
@@ -8963,6 +8967,25 @@ class CaptionApp:
         ttk.Spinbox(qrow, from_=1.0, to=20.0, increment=0.5, textvariable=cfg_var,
                     width=5).pack(side="left", padx=4)
         r += 1
+        srow = ttk.Frame(srv)
+        srow.grid(row=r, column=1, sticky="w", pady=(4, 0))
+        ttk.Label(srv, text="Sampler:").grid(row=r, column=0, sticky="w", pady=(4, 0))
+        sampler_var = tk.StringVar(value=cfg["sampler"] or "Auto")
+        sampler_box = ttk.Combobox(srow, textvariable=sampler_var, state="readonly", width=15,
+                                   values=["Auto"] + list(image_gen.SAMPLERS))
+        sampler_box.pack(side="left")
+        scheduler_var = tk.StringVar(value=cfg["scheduler"] or "Auto")
+        ttk.Combobox(srow, textvariable=scheduler_var, state="readonly", width=11,
+                     values=["Auto"] + list(image_gen.SCHEDULERS)).pack(side="left", padx=4)
+        tooltip(sampler_box, "Auto uses the PC preset's sampler. Pick \"lcm\" for LCM models "
+                             "or the\nLCM LoRA (it sets 6 steps and CFG 1.5 for you).")
+
+        def _on_sampler(*_a) -> None:
+            if sampler_var.get() == "lcm":
+                steps_var.set(6)
+                cfg_var.set(1.5)
+        sampler_var.trace_add("write", _on_sampler)
+        r += 1
         ttk.Label(srv, text="GIF workflow:").grid(row=r, column=0, sticky="w", pady=(6, 0))
         grow = ttk.Frame(srv)
         grow.grid(row=r, column=1, sticky="ew", pady=(6, 0))
@@ -9042,7 +9065,9 @@ class CaptionApp:
                 "preset": _preset(), "shape": shape_var.get(), "count": count_var.get(),
                 "steps": steps, "cfg": cfgv, "negative": neg_var.get(),
                 "allow_explicit": explicit_var.get(), "gif_workflow": gif_wf["path"],
-                "prompt": prompt_box.get("1.0", "end-1c"), "server_open": srv_open.get()})
+                "prompt": prompt_box.get("1.0", "end-1c"), "server_open": srv_open.get(),
+                "sampler": "" if sampler_var.get() == "Auto" else sampler_var.get(),
+                "scheduler": "" if scheduler_var.get() == "Auto" else scheduler_var.get()})
 
         def _connect(quiet: bool = False) -> None:
             backend, url = _backend(), url_var.get().strip()
@@ -9201,7 +9226,9 @@ class CaptionApp:
                        shape=shape_var.get(), count=count_var.get(), steps=steps_var.get(),
                        cfg=cfg_var.get(), allow_explicit=explicit_var.get(),
                        gif_workflow=gif_wf["path"] if kind_var.get() == "gif" else "",
-                       tags=tags, subject=subject, loras=list(lora_strength.items()))
+                       tags=tags, subject=subject, loras=list(lora_strength.items()),
+                       sampler="" if sampler_var.get() == "Auto" else sampler_var.get(),
+                       scheduler="" if scheduler_var.get() == "Auto" else scheduler_var.get())
             started = time.time()
 
             def _progress(text: str) -> None:
@@ -9218,8 +9245,8 @@ class CaptionApp:
                         count=job["count"], steps=job["steps"], cfg=job["cfg"],
                         allow_explicit=job["allow_explicit"],
                         gif_workflow=job["gif_workflow"], subject=job["subject"],
-                        tags=job["tags"], loras=job["loras"], progress=_progress,
-                        cancel=cancel)
+                        tags=job["tags"], loras=job["loras"], sampler=job["sampler"],
+                        scheduler=job["scheduler"], progress=_progress, cancel=cancel)
                     settings = ai_writer.load_settings()
                     for frames, durations in out:
                         if settings.get("vision_model"):
