@@ -8616,6 +8616,12 @@ class CaptionApp:
                 "box… (and a man for a Blue pill or a female-to-male virus).\n"
                 "Follows Write with AI's genre unless you change it here.").grid(
             row=0, column=1, sticky="w")
+        people_var = tk.StringVar(value="Yes")
+        ttk.Label(make, text="People:").grid(row=0, column=1, sticky="e", padx=(0, 60))
+        tooltip(ttk.Combobox(make, textvariable=people_var, state="readonly", width=5,
+                             values=["Yes", "No"]),
+                "No: scenery, patterns, backgrounds — nobody in the picture\n(people are "
+                "added to everything left out).").grid(row=0, column=1, sticky="e")
         state["genre_touched"] = False
         genre_var.trace_add("write", lambda *_a: state.update(genre_touched=True))
 
@@ -9221,6 +9227,8 @@ class CaptionApp:
             gen_btn.config(state="disabled")
             stop_btn.config(state="normal")
             _hint, tags, subject = genres.image_hint(_genre())
+            if people_var.get() == "No":
+                tags, subject = "", "none"
             job = dict(backend=_backend(), base=url_var.get().strip(), model=model_var.get(),
                        prompt=prompt, negative=neg_var.get(), preset=_preset(),
                        shape=shape_var.get(), count=count_var.get(), steps=steps_var.get(),

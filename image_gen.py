@@ -78,7 +78,14 @@ _A1111_SCHEDULER = {"karras": "Karras", "normal": "Automatic", "exponential": "E
 ADULT_POSITIVE = "adult woman, 25 years old"
 
 
+# "none": scenery, patterns, backgrounds — no one in the picture at all.
+NO_PEOPLE_POSITIVE = "no people, no humans, empty scene"
+NO_PEOPLE_NEGATIVE = "person, people, human, woman, man, girl, boy, child, face, body"
+
+
 def adult_positive(subject: str = "woman") -> str:
+    if subject == "none":
+        return NO_PEOPLE_POSITIVE
     return "adult man, 25 years old" if subject == "man" else ADULT_POSITIVE
 
 
@@ -148,6 +155,8 @@ def full_prompts(prompt: str, negative: str, allow_explicit: bool, subject: str 
     if tags.strip() and tags.strip().lower() not in prompt.lower():
         pos += f", {tags.strip()}"
     safety = content_rules.video_negative(allow_explicit)
+    if subject == "none":
+        safety = f"{NO_PEOPLE_NEGATIVE}, {safety}"
     neg = ", ".join(t for t in (negative.strip().strip(","), safety) if t)
     return pos, neg
 

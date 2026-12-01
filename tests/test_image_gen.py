@@ -188,5 +188,14 @@ class LoraAndDownloadTests(unittest.TestCase):
             "Stable-diffusion"))
 
 
+class NoPeopleTests(unittest.TestCase):
+    def test_no_people(self):
+        pos, neg = image_gen.full_prompts("pink lace pattern", "", False, subject="none")
+        self.assertTrue(pos.startswith("no people"))
+        self.assertIn("woman", neg)
+        self.assertIn("child", neg)
+        self.assertNotIn("25 years old", pos)
+
+
 if __name__ == "__main__":
     unittest.main()
