@@ -1077,6 +1077,22 @@ def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS,
     return out[:n]
 
 
+def image_prompt(story: str, settings: dict, cancel: Optional[threading.Event] = None) -> str:
+    """A Stable Diffusion prompt for a picture of the story's woman as she
+    is at the end (image_gen.PROMPT_SYSTEM). Raises ContentBlocked when the
+    reply mentions a minor or pairs one with sexual content."""
+    import image_gen
+    if not story.strip():
+        raise AIWriterError("Write (or paste) the story first — the picture comes from it.")
+    text = "".join(_stream_chat(image_gen.prompt_from_story_messages(story), 200, settings,
+                                cancel, timeout=240, temperature=0.4))
+    prompt = image_gen.clean_prompt(text)
+    if content_rules.mentions_minor(prompt) or content_rules.blocked_reason(prompt):
+        raise ContentBlocked(content_rules.message(
+            content_rules.blocked_reason(prompt) or "it mentions someone under 18"))
+    return prompt
+
+
 def one_block(chunks: Iterator[str]) -> Iterator[str]:
     """Stories are one block of text: paragraph breaks become spaces."""
     last = ""

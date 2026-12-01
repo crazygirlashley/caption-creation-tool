@@ -9,6 +9,9 @@ packaging/icon.ico
 # runtime logs (rotated backups: .log.1, .log.2, .log.3)
 caption_creator_crash.log*
 
+# AI pictures you made (File → AI Picture / GIF)
+generated/
+
 # DeviantArt auth & settings (private)
 da_tokens.json
 da_settings.json

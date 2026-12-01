@@ -146,7 +146,9 @@ def fill_workflow(wf: dict, images: list, prompt: str, negative: str = "",
                         v = v.replace(ph, value)
                         used.add(ph)
                 node["inputs"][key] = v
-    if "%image%" not in used:
+    if not images:
+        pass                      # text-to-image / text-to-video: no picture goes in
+    elif "%image%" not in used:
         loaders = _sorted_ids(i for i, n in wf.items() if n["class_type"] == "LoadImage")
         if not loaders:
             raise ComfyError("The workflow has no Load Image node to put your picture in. Use "

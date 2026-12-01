@@ -356,6 +356,54 @@ are also off-limits.
 
 ---
 
+## AI Pictures and GIFs (Optional)
+
+**File → AI Picture / GIF…** makes the caption's picture with Stable
+Diffusion running on your own PC (or another one you control), using any
+model you install — including unrestricted adult models. Pick a result and
+it opens as the caption picture, with **Image is AI-generated** ticked when
+you send it to DeviantArt and `Image Source: AI generated` in the
+description.
+
+Caption Creator talks to one of two free servers (start it before you
+connect):
+
+| Server | Address | Makes |
+|---|---|---|
+| [ComfyUI](https://github.com/comfyanonymous/ComfyUI) | `http://127.0.0.1:8188` | pictures; GIFs with your own AnimateDiff workflow |
+| AUTOMATIC1111 / Forge / SD.Next (started with `--api`) | `http://127.0.0.1:7860` | pictures |
+
+Put model files (`.safetensors`) in the server's models folder
+(`ComfyUI/models/checkpoints`, or `models/Stable-diffusion` for
+AUTOMATIC1111 / Forge), then **Connect**. The model list fills in and, with
+ComfyUI, **This PC** is set from your hardware:
+
+| Preset | For | Size | Notes |
+|---|---|---|---|
+| Light | no graphics card (CPU) | 512×768 | SD 1.5-size models; 1–5 min a picture; close other big programs |
+| Standard | 6–10 GB graphics card | 832×1216 | SDXL / Pony-size models; 10–40 s a picture |
+| High | 12 GB+ graphics card | 1024×1536 | SDXL / Pony / Flux-size models; GIFs work well |
+
+On a PC without a graphics card, use the ComfyUI Windows portable build's
+**run_cpu.bat** (or AUTOMATIC1111 / Forge with `--use-cpu all --no-half
+--api`), an SD 1.5-size model, and Light. Fast "LCM", "Turbo" or "Lightning"
+models need far fewer steps — set **Steps** to 4–8 and **CFG** to 1–2.
+
+**✨ From my story** has your AI writer describe the story's woman (after her
+change) as a picture prompt. **GIF** uses your own ComfyUI text-to-video
+workflow (e.g. AnimateDiff): build it in ComfyUI with `%prompt%` in the
+positive prompt and export it with Workflow → Export (API).
+
+Adults only, always: "adult" is added to every prompt and minors to
+everything left out; prompts that mention anyone under 18 or name a
+celebrity are refused before anything is made; and every result is checked
+by the picture model (AI Writer Settings → Picture model) before you see it
+— sexual pictures aren't made without that check. **Allow explicit content**
+is off by default (explicit sex is left out). Made pictures are kept in
+`generated/` (not uploaded anywhere, gitignored).
+
+---
+
 ## DeviantArt Upload (Optional)
 
 Caption Creator can save finished images, GIFs, and videos directly to Sta.sh — DeviantArt's private storage area — and optionally publish them to your gallery.
@@ -492,6 +540,7 @@ caption-creation-tool/
 ├── animate.py                # Create Animation: still effects, transitions, AI-planned storyboards
 ├── comic.py                  # Comic Strip: panel layout, narration boxes, speech bubbles
 ├── comfy_client.py           # AI video through a ComfyUI server (image-to-video workflows)
+├── image_gen.py              # AI pictures/GIFs via ComfyUI or AUTOMATIC1111/Forge (PC presets, adult-only checks)
 ├── content_rules.py          # What the AI features may make (explicit adults yes, minors never)
 ├── da_client.py              # DeviantArt API client (OAuth2 PKCE, Sta.sh upload)
 ├── wallpaper.py              # App background image/GIF rendering (fit / tile / dim)

@@ -38,6 +38,7 @@ except ImportError:  # pragma: no cover
 import ai_writer
 import animate
 import comfy_client
+import image_gen
 import comic
 import content_rules
 import da_client
@@ -240,6 +241,17 @@ def _title_matches_text(matches: list, limit: int = 5) -> str:
 
 # Release notes for the "What's new" window: version -> [(section, [(name, text)])].
 _WHATS_NEW = {
+    "1.3.0": [
+        ("AI pictures", [
+            ("AI Picture / GIF", "File → AI Picture / GIF… makes the caption's picture with "
+             "Stable Diffusion on your own PC (ComfyUI or AUTOMATIC1111 / Forge), with any "
+             "model you install — presets for PCs without a graphics card up to big ones"),
+            ("From my story", "your AI writer turns the story into the picture prompt"),
+            ("GIFs", "from your own ComfyUI AnimateDiff workflow"),
+            ("Adults only", "prompts about anyone under 18 or naming a celebrity are refused, "
+             "and every result is checked by the picture model before you see it"),
+        ]),
+    ],
     "1.2.0": [
         ("AI writing", [
             ("X-Change stories", "Write with AI has an X-Change pill choice — color (Pink, Blue, "
@@ -8452,6 +8464,382 @@ class CaptionApp:
     # is copied into comfyui/ so it keeps working if the original moves.
     _COMFY_DIR = os.path.join(BASE_DIR, "comfyui")
 
+    # ------------------------------------------------------------ AI pictures
+    _GEN_DIR = os.path.join(BASE_DIR, "generated")
+    _GEN_NEGATIVE = ("blurry, lowres, deformed, bad anatomy, extra fingers, extra limbs, "
+                     "watermark, text, logo")
+
+    def _imagegen_settings(self) -> dict:
+        cfg = recent_store.get_setting("imagegen", {}) or {}
+        backend = cfg.get("backend") if cfg.get("backend") in image_gen.BACKENDS \
+            else image_gen.COMFY
+        urls = dict(image_gen.DEFAULT_URLS)
+        urls.update({k: v for k, v in (cfg.get("urls") or {}).items() if v})
+        wf = cfg.get("gif_workflow") or ""
+        return {"backend": backend, "urls": urls, "model": cfg.get("model", ""),
+                "preset": cfg.get("preset") if cfg.get("preset") in image_gen.PRESETS
+                else "light",
+                "shape": cfg.get("shape") if cfg.get("shape") in image_gen.SHAPES
+                else "Portrait",
+                "count": int(cfg.get("count") or 1), "steps": cfg.get("steps"),
+                "cfg": cfg.get("cfg"), "negative": cfg.get("negative", self._GEN_NEGATIVE),
+                "allow_explicit": bool(cfg.get("allow_explicit", False)),
+                "gif_workflow": wf if wf and os.path.isfile(wf) else "",
+                "prompt": cfg.get("prompt", "")}
+
+    def _image_gen_dialog(self) -> None:
+        """File → AI Picture / GIF…: make the caption's picture with a local
+        Stable Diffusion server (image_gen) and load the one you pick."""
+        cfg = self._imagegen_settings()
+        win = tk.Toplevel(self.root)
+        win.title("AI Picture / GIF")
+        win.transient(self.root)
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        # Server
+        ttk.Label(body, text="Engine:").grid(row=0, column=0, sticky="w")
+        backend_names = list(image_gen.BACKENDS.values())
+        backend_var = tk.StringVar(value=image_gen.BACKENDS[cfg["backend"]])
+        srv = ttk.Frame(body)
+        srv.grid(row=0, column=1, columnspan=3, sticky="ew", pady=2)
+        ttk.Combobox(srv, textvariable=backend_var, values=backend_names, state="readonly",
+                     width=22).pack(side="left")
+        url_var = tk.StringVar(value=cfg["urls"][cfg["backend"]])
+        ttk.Entry(srv, textvariable=url_var, width=26).pack(side="left", padx=6)
+        connect_btn = ttk.Button(srv, text="Connect", style="Small.TButton")
+        connect_btn.pack(side="left")
+        srv_status = ttk.Label(body, style="Muted.TLabel", wraplength=520, justify="left",
+                               text="Start ComfyUI (or AUTOMATIC1111 / Forge with --api), "
+                                    "then Connect.")
+        srv_status.grid(row=1, column=1, columnspan=3, sticky="w")
+
+        def _backend() -> str:
+            return next(k for k, v in image_gen.BACKENDS.items() if v == backend_var.get())
+
+        def _on_backend(*_a) -> None:
+            url_var.set(cfg["urls"][_backend()])
+            gif_rb.config(state="normal" if _backend() == image_gen.COMFY else "disabled")
+            if _backend() != image_gen.COMFY:
+                kind_var.set("still")
+        backend_var.trace_add("write", _on_backend)
+
+        ttk.Label(body, text="Model:").grid(row=2, column=0, sticky="w", pady=(6, 2))
+        model_var = tk.StringVar(value=cfg["model"])
+        model_combo = ttk.Combobox(body, textvariable=model_var, width=48,
+                                   values=[cfg["model"]] if cfg["model"] else [])
+        model_combo.grid(row=2, column=1, columnspan=3, sticky="ew", pady=(6, 2))
+
+        ttk.Label(body, text="This PC:").grid(row=3, column=0, sticky="w", pady=2)
+        preset_labels = {k: v["label"] for k, v in image_gen.PRESETS.items()}
+        preset_var = tk.StringVar(value=preset_labels[cfg["preset"]])
+        preset_note = ttk.Label(body, style="Muted.TLabel", wraplength=520, justify="left")
+        ttk.Combobox(body, textvariable=preset_var, values=list(preset_labels.values()),
+                     state="readonly", width=34).grid(row=3, column=1, columnspan=3, sticky="w",
+                                                      pady=2)
+        preset_note.grid(row=4, column=1, columnspan=3, sticky="w")
+
+        row = ttk.Frame(body)
+        row.grid(row=5, column=1, columnspan=3, sticky="w", pady=(6, 2))
+        ttk.Label(body, text="Shape:").grid(row=5, column=0, sticky="w", pady=(6, 2))
+        shape_var = tk.StringVar(value=cfg["shape"])
+        ttk.Combobox(row, textvariable=shape_var, values=list(image_gen.SHAPES),
+                     state="readonly", width=10).pack(side="left")
+        ttk.Label(row, text="Pictures:").pack(side="left", padx=(12, 4))
+        count_var = tk.IntVar(value=max(1, min(4, cfg["count"])))
+        ttk.Spinbox(row, from_=1, to=4, textvariable=count_var, width=4).pack(side="left")
+        ttk.Label(row, text="Steps:").pack(side="left", padx=(12, 4))
+        steps_var = tk.IntVar()
+        ttk.Spinbox(row, from_=1, to=80, textvariable=steps_var, width=4).pack(side="left")
+        ttk.Label(row, text="CFG:").pack(side="left", padx=(12, 4))
+        cfg_var = tk.DoubleVar()
+        ttk.Spinbox(row, from_=1.0, to=20.0, increment=0.5, textvariable=cfg_var,
+                    width=5).pack(side="left")
+
+        def _preset() -> str:
+            return next(k for k, v in preset_labels.items() if v == preset_var.get())
+
+        def _on_preset(*_a, first=False) -> None:
+            p = image_gen.PRESETS[_preset()]
+            preset_note.config(text=p["note"])
+            if first and cfg["steps"]:
+                steps_var.set(int(cfg["steps"]))
+                cfg_var.set(float(cfg["cfg"] or p["cfg"]))
+            else:
+                steps_var.set(p["steps"])
+                cfg_var.set(p["cfg"])
+        preset_var.trace_add("write", _on_preset)
+        _on_preset(first=True)
+
+        ttk.Label(body, text="Make:").grid(row=6, column=0, sticky="w", pady=2)
+        kind = ttk.Frame(body)
+        kind.grid(row=6, column=1, columnspan=3, sticky="w", pady=2)
+        kind_var = tk.StringVar(value="still")
+        ttk.Radiobutton(kind, text="Picture", variable=kind_var, value="still").pack(side="left")
+        gif_rb = ttk.Radiobutton(kind, text="GIF", variable=kind_var, value="gif")
+        gif_rb.pack(side="left", padx=(10, 0))
+        gif_wf = {"path": cfg["gif_workflow"]}
+        gif_lbl = ttk.Label(kind, style="Muted.TLabel")
+        gif_lbl.pack(side="left", padx=(8, 4))
+
+        def _show_gif_wf() -> None:
+            gif_lbl.config(text=("workflow: " + os.path.basename(gif_wf["path"]))
+                           if gif_wf["path"] else "needs your AnimateDiff workflow →")
+
+        def _choose_gif_wf() -> None:
+            path = filedialog.askopenfilename(
+                parent=win, title="ComfyUI text-to-GIF workflow (API format)",
+                filetypes=[("Workflow", "*.json"), ("All files", "*.*")])
+            if not path:
+                return
+            try:
+                comfy_client.fill_workflow(comfy_client.load_workflow(path), [], "test")
+            except comfy_client.ComfyError as e:
+                messagebox.showerror("AI GIF", str(e), parent=win)
+                return
+            gif_wf["path"] = path
+            _show_gif_wf()
+        ttk.Button(kind, text="Choose…", style="Small.TButton",
+                   command=_choose_gif_wf).pack(side="left")
+        tooltip(gif_rb, "GIFs come from your own ComfyUI text-to-video workflow (e.g. "
+                        "AnimateDiff): build it in ComfyUI with %prompt% in the positive "
+                        "prompt, then Workflow → Export (API). Slow without a graphics card.")
+        _show_gif_wf()
+
+        ttk.Label(body, text="Describe it:").grid(row=7, column=0, sticky="nw", pady=(8, 2))
+        prompt_box = tk.Text(body, width=60, height=4, wrap="word", relief="solid", bd=1,
+                             padx=4, pady=4)
+        prompt_box.grid(row=7, column=1, columnspan=2, sticky="ew", pady=(8, 2))
+        prompt_box.insert("1.0", cfg["prompt"])
+        Placeholder(prompt_box, "e.g. photo, curvy redhead woman in a black cocktail dress, "
+                                "city bar at night, soft light")
+        story_btn = ttk.Button(body, text="✨ From my\nstory", style="Small.TButton")
+        story_btn.grid(row=7, column=3, sticky="n", padx=(6, 0), pady=(8, 2))
+        tooltip(story_btn, "Your AI writer describes the story's woman (after her change) as "
+                           "a picture prompt.")
+        ttk.Label(body, text="Leave out:").grid(row=8, column=0, sticky="w", pady=2)
+        neg_var = tk.StringVar(value=cfg["negative"])
+        ttk.Entry(body, textvariable=neg_var).grid(row=8, column=1, columnspan=3, sticky="ew",
+                                                   pady=2)
+        explicit_var = tk.BooleanVar(value=cfg["allow_explicit"])
+        ttk.Checkbutton(body, text="Allow explicit content (porn)", variable=explicit_var).grid(
+            row=9, column=1, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(body, style="Muted.TLabel", wraplength=520, justify="left", text=(
+            "Adults only: \"adult\" is added to every prompt and minors to everything left "
+            "out; prompts that mention anyone under 18 or name a celebrity are refused; and "
+            "every result is checked by the picture model before you see it. Off: explicit "
+            "sex is left out too.")).grid(row=10, column=1, columnspan=3, sticky="w")
+
+        status = ttk.Label(body, text="", wraplength=520, justify="left")
+        status.grid(row=11, column=0, columnspan=4, sticky="w", pady=(8, 2))
+        results = ttk.Frame(body)
+        results.grid(row=12, column=0, columnspan=4, sticky="w")
+        btns = ttk.Frame(body)
+        btns.grid(row=13, column=0, columnspan=4, sticky="e", pady=(8, 0))
+        gen_btn = ttk.Button(btns, text="Make it", style="Accent.TButton")
+        stop_btn = ttk.Button(btns, text="Stop", state="disabled")
+        ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+        stop_btn.pack(side="right", padx=4)
+        gen_btn.pack(side="right")
+        state = {"cancel": None, "thumbs": []}
+
+        def _ui(fn) -> None:
+            self.root.after(0, lambda: fn() if win.winfo_exists() else None)
+
+        def _save_settings() -> None:
+            urls = dict(cfg["urls"])
+            urls[_backend()] = url_var.get().strip() or image_gen.DEFAULT_URLS[_backend()]
+            cfg["urls"] = urls
+            try:
+                steps, cfgv = int(steps_var.get()), float(cfg_var.get())
+            except (tk.TclError, ValueError):
+                steps, cfgv = None, None
+            recent_store.set_setting("imagegen", {
+                "backend": _backend(), "urls": urls, "model": model_var.get(),
+                "preset": _preset(), "shape": shape_var.get(), "count": count_var.get(),
+                "steps": steps, "cfg": cfgv, "negative": neg_var.get(),
+                "allow_explicit": explicit_var.get(), "gif_workflow": gif_wf["path"],
+                "prompt": prompt_box.get("1.0", "end-1c")})
+
+        def _connect() -> None:
+            backend, url = _backend(), url_var.get().strip()
+            srv_status.config(text="Connecting…", foreground="")
+
+            def _work() -> None:
+                try:
+                    models = image_gen.list_models(backend, url)
+                    hw, tier = "", None
+                    if backend == image_gen.COMFY:
+                        stats = comfy_client.check(url)
+                        hw = comfy_client.describe_server(stats) or ""
+                        tier = image_gen.detect_tier(stats)
+                    text = (f"✓ Connected — {len(models)} model(s)"
+                            + (f" · {hw}" if hw else ""))
+                    err = None
+                except (image_gen.ImageGenError, comfy_client.ComfyError) as e:
+                    models, tier, text, err = [], None, f"⚠ {e}", True
+
+                def _done() -> None:
+                    srv_status.config(text=text, foreground="#c0392b" if err else "")
+                    if models:
+                        model_combo.config(values=models)
+                        if model_var.get() not in models:
+                            model_var.set(models[0])
+                    if tier:
+                        preset_var.set(preset_labels[tier])
+                _ui(_done)
+            threading.Thread(target=_work, daemon=True).start()
+        connect_btn.config(command=_connect)
+
+        def _from_story() -> None:
+            story = self._get_caption_text().strip()
+            if not story:
+                messagebox.showinfo("AI Picture", "Write or paste the caption story first.",
+                                    parent=win)
+                return
+            story_btn.config(state="disabled")
+            status.config(text="Your AI writer is describing the picture…", foreground="")
+
+            def _work() -> None:
+                try:
+                    text, err = ai_writer.image_prompt(story, ai_writer.load_settings()), None
+                except ai_writer.AIWriterError as e:
+                    text, err = None, str(e)
+
+                def _done() -> None:
+                    story_btn.config(state="normal")
+                    if text:
+                        prompt_box.delete("1.0", "end")
+                        prompt_box.insert("1.0", text)
+                        status.config(text="✓ Prompt written — edit it if you like.",
+                                      foreground="")
+                    else:
+                        status.config(text=f"⚠ {err}", foreground="#c0392b")
+                _ui(_done)
+            threading.Thread(target=_work, daemon=True).start()
+        story_btn.config(command=_from_story)
+
+        def _use(frames: list, durations: list) -> None:
+            os.makedirs(self._GEN_DIR, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            if len(frames) > 1:
+                path = os.path.join(self._GEN_DIR, f"ai_{stamp}.gif")
+                frames[0].save(path, save_all=True, append_images=frames[1:],
+                               duration=[max(20, int(d or 100)) for d in durations], loop=0,
+                               disposal=2)
+            else:
+                path = os.path.join(self._GEN_DIR, f"ai_{stamp}.png")
+                frames[0].save(path)
+            _save_settings()
+            win.destroy()
+            self._load_source(path, generated=True)
+            self._source_ai = True
+            log.info("IMAGEGEN_USED  %s", path)
+
+        def _show(results_list: list) -> None:
+            for w in results.winfo_children():
+                w.destroy()
+            state["thumbs"] = []
+            for i, (frames, durations) in enumerate(results_list):
+                cell = ttk.Frame(results)
+                cell.grid(row=0, column=i, padx=4)
+                thumb = frames[len(frames) // 2].copy()
+                thumb.thumbnail((150, 200))
+                photo = ImageTk.PhotoImage(thumb)
+                state["thumbs"].append(photo)
+                ttk.Label(cell, image=photo).pack()
+                ttk.Button(cell, text="Use this" + (" GIF" if len(frames) > 1 else ""),
+                           style="Small.TButton",
+                           command=lambda f=frames, d=durations: _use(f, d)).pack(pady=(2, 0))
+
+        def _generate() -> None:
+            prompt = prompt_box.get("1.0", "end-1c").strip()
+            try:
+                image_gen.check_prompt(prompt)
+            except image_gen.ImageGenError as e:
+                status.config(text=f"⚠ {e}", foreground="#c0392b")
+                return
+            sexual = explicit_var.get() or content_rules.is_sexual(prompt)
+            vision = ai_writer.load_settings().get("vision_model")
+            if sexual and not vision:
+                status.config(foreground="#c0392b", text=(
+                    "⚠ Sexual pictures need the picture model to check every result (that "
+                    "everyone looks 18 or older). Choose one under ⚙ Settings → AI Writer "
+                    "Settings → Picture model."))
+                return
+            if kind_var.get() == "gif" and not gif_wf["path"]:
+                status.config(text="⚠ Choose your ComfyUI text-to-GIF workflow first.",
+                              foreground="#c0392b")
+                return
+            _save_settings()
+            cancel = threading.Event()
+            state["cancel"] = cancel
+            gen_btn.config(state="disabled")
+            stop_btn.config(state="normal")
+            job = dict(backend=_backend(), base=url_var.get().strip(), model=model_var.get(),
+                       prompt=prompt, negative=neg_var.get(), preset=_preset(),
+                       shape=shape_var.get(), count=count_var.get(), steps=steps_var.get(),
+                       cfg=cfg_var.get(), allow_explicit=explicit_var.get(),
+                       gif_workflow=gif_wf["path"] if kind_var.get() == "gif" else "")
+
+            def _progress(text: str) -> None:
+                _ui(lambda: status.config(text=text, foreground=""))
+
+            def _work() -> None:
+                kept, dropped, err = [], 0, None
+                try:
+                    out = image_gen.generate(
+                        job["backend"], job["base"], job["model"], job["prompt"],
+                        job["negative"], preset=job["preset"], shape=job["shape"],
+                        count=job["count"], steps=job["steps"], cfg=job["cfg"],
+                        allow_explicit=job["allow_explicit"],
+                        gif_workflow=job["gif_workflow"], progress=_progress, cancel=cancel)
+                    settings = ai_writer.load_settings()
+                    for frames, durations in out:
+                        if settings.get("vision_model"):
+                            _progress("Checking the picture…")
+                            try:
+                                young = ai_writer.looks_underage(
+                                    frames[len(frames) // 2], settings, cancel)
+                            except ai_writer.AIWriterError:
+                                young = sexual      # can't check: keep only if not sexual
+                            if young:
+                                dropped += 1
+                                log.info("IMAGEGEN_DROPPED  picture model: may be under 18")
+                                continue
+                        kept.append((frames, durations))
+                except (image_gen.ImageGenError, comfy_client.ComfyError) as e:
+                    err = str(e)
+
+                def _done() -> None:
+                    state["cancel"] = None
+                    gen_btn.config(state="normal")
+                    stop_btn.config(state="disabled")
+                    if err:
+                        status.config(text=f"⚠ {err}", foreground="#c0392b")
+                        return
+                    note = (f" ({dropped} not shown: the picture model wasn't sure everyone "
+                            "looks 18 or older)") if dropped else ""
+                    if kept:
+                        status.config(text=f"✓ Done — pick one to use{note}.", foreground="")
+                        _show(kept)
+                    else:
+                        status.config(text="⚠ Nothing to show" + note + ". Try again.",
+                                      foreground="#c0392b")
+                _ui(_done)
+            threading.Thread(target=_work, daemon=True).start()
+        gen_btn.config(command=_generate)
+        stop_btn.config(command=lambda: state["cancel"] and state["cancel"].set())
+
+        def _close() -> None:
+            if state["cancel"]:
+                state["cancel"].set()
+            _save_settings()
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW", _close)
+        _on_backend()
+
     def _comfy_settings(self) -> dict:
         cfg = recent_store.get_setting("comfy", {}) or {}
         wf = cfg.get("workflow") or ""
@@ -10095,6 +10483,7 @@ class CaptionApp:
             except OSError:
                 pass
         self._temp_source_path = path if is_temp_download else None
+        self._source_ai = False
         self._image_source_url = source_url if is_temp_download else None
         # The picture file's own URL (Find Online), for the used-media log.
         self._image_file_url = image_url if is_temp_download else None
@@ -12066,7 +12455,8 @@ class CaptionApp:
             folder_list.bind(_ev, lambda _e: dlg.after(1, _show_picked), add="+")
         flags = ttk.Frame(dlg)
         flags.pack(fill="x", padx=12, pady=(0, 8))
-        ai_var = tk.BooleanVar(value=saved.get("ai_generated", False))
+        ai_var = tk.BooleanVar(value=saved.get("ai_generated", False)
+                               or getattr(self, "_source_ai", False))
         comments_var = tk.BooleanVar(value=saved.get("allow_comments", True))
         ttk.Checkbutton(flags, text="Image is AI-generated", variable=ai_var).pack(side="left")
         ttk.Checkbutton(flags, text="Allow comments", variable=comments_var).pack(
@@ -12780,6 +13170,7 @@ class CaptionApp:
             recent.add_command(label="(none yet)", state="disabled")
         menu.add_cascade(label="Recent Files", menu=recent)
         menu.add_command(label="Create Animation…", command=self._create_animation_dialog)
+        menu.add_command(label="AI Picture / GIF…", command=self._image_gen_dialog)
         menu.add_command(label="Comic Strip…", command=self._comic_dialog)
         menu.add_command(label="Title Archive…", command=self._title_archive_dialog)
         menu.add_separator()
