@@ -312,10 +312,33 @@ def clean_tags(text) -> list:
 _UPLOAD_TIMEOUT = (180, 300)
 
 
+def submit_fields(title: str, artist_comments: str = "", tags=None,
+                  options: Optional[dict] = None) -> list:
+    """Form fields for /stash/submit. options (all optional): original_url
+    (where the picture was first posted), noai (bool: not for AI datasets),
+    ai_generated (bool), stash_stack (name of a Sta.sh stack to put it in)."""
+    o = dict(options or {})
+    data: list = [("title", title or "Caption Creator Upload")]
+    if artist_comments:
+        data.append(("artist_comments", artist_comments))
+    data += [("tags[]", t) for t in clean_tags(tags or [])]
+    if (o.get("original_url") or "").startswith(("http://", "https://")):
+        data.append(("original_url", o["original_url"]))
+    if o.get("noai"):      # only sent when on: never overrides an account-wide NoAI
+        data.append(("noai", "true"))
+    if "ai_generated" in o:
+        data.append(("is_ai_generated", "true" if o["ai_generated"] else "false"))
+    if (o.get("stash_stack") or "").strip():
+        data.append(("stack", o["stash_stack"].strip()[:100]))
+    return data
+
+
 def da_stash_submit(access_token: str, file_path: str, title: str,
-                     artist_comments: str = "", tags: Optional[list] = None) -> str:
+                     artist_comments: str = "", tags: Optional[list] = None,
+                     options: Optional[dict] = None) -> str:
     """Upload file to Sta.sh as a private submission. Returns the stackid (a
-    StashId, whose .itemid is the submission's itemid)."""
+    StashId, whose .itemid is the submission's itemid). options: see
+    submit_fields."""
     file_size = os.path.getsize(file_path)
     log.info("Uploading %s (%.1f KB) to Sta.sh as '%s'...",
              os.path.basename(file_path), file_size / 1024, title or "Caption Creator Upload")
@@ -324,10 +347,7 @@ def da_stash_submit(access_token: str, file_path: str, title: str,
         "User-Agent": _UA,
         "Accept-Encoding": "gzip",
     }
-    data: list = [("title", title or "Caption Creator Upload")]
-    if artist_comments:
-        data.append(("artist_comments", artist_comments))
-    data += [("tags[]", t) for t in clean_tags(tags or [])]
+    data = submit_fields(title, artist_comments, tags, options)
     delay = 1.0
     for attempt in range(3):
         log.info("Sta.sh submit attempt %d/3...", attempt + 1)
@@ -368,6 +388,12 @@ def da_stash_submit(access_token: str, file_path: str, title: str,
             time.sleep(delay)
             delay *= 2
             continue
+        if (resp.status_code == 400 and "original_url" in resp.text
+                and any(k == "original_url" for k, _v in data)):
+            # Apps can limit original links to a whitelist; send it without.
+            log.warning("Sta.sh refused the original link — sending without it.")
+            data = [(k, v) for k, v in data if k != "original_url"]
+            continue
         if resp.status_code >= 400:
             log.error("HTTP %d error from Sta.sh: %s", resp.status_code, resp.text[:500])
             resp.raise_for_status()
@@ -396,6 +422,10 @@ def da_stash_submit(access_token: str, file_path: str, title: str,
 
 
 MATURE_LEVELS = ("strict", "moderate")
+# /stash/publish display_resolution: 0 = original size, 1-8 = these widths.
+DISPLAY_SIZES = {0: "Original", 1: "400px", 2: "600px", 3: "800px", 4: "900px",
+                 5: "1024px", 6: "1280px", 7: "1600px", 8: "1920px"}
+LICENSE_MODIFY = ("yes", "share", "no")
 MATURE_CLASSES = ("nudity", "sexual", "gore", "language", "ideology")
 
 
@@ -403,7 +433,10 @@ def publish_fields(stackid: str, options: Optional[dict] = None) -> list:
     """Form fields for /stash/publish. options (all optional):
     mature (bool, default True — this is an adults-only app), mature_level,
     mature_classes (list), tags (list/str), galleryids (list), ai_generated
-    (bool), allow_comments (bool)."""
+    (bool), allow_comments (bool), feature (bool), display_resolution (0-8,
+    see DISPLAY_SIZES), add_watermark (bool, needs a display_resolution),
+    allow_free_download (bool), noai (bool), location_tag (str), license
+    ({"creative_commons": bool, "commercial": bool, "modify": yes/share/no})."""
     o = dict(options or {})
     mature = bool(o.get("mature", True))
     fields = [("stackid", str(stackid)), ("agree_tos", "true"), ("agree_submission", "true"),
@@ -422,6 +455,27 @@ def publish_fields(stackid: str, options: Optional[dict] = None) -> list:
         fields.append(("is_ai_generated", "true" if o["ai_generated"] else "false"))
     if "allow_comments" in o:
         fields.append(("allow_comments", "true" if o["allow_comments"] else "false"))
+    if "feature" in o:
+        fields.append(("feature", "true" if o["feature"] else "false"))
+    for key in ("allow_free_download", "noai"):   # only sent when on
+        if o.get(key):
+            fields.append((key, "true"))
+    try:
+        size = int(o.get("display_resolution") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size in DISPLAY_SIZES and size:
+        fields.append(("display_resolution", str(size)))
+        if o.get("add_watermark"):
+            fields.append(("add_watermark", "true"))
+    lic = o.get("license") or {}
+    if lic.get("creative_commons"):
+        fields += [("license_options[creative_commons]", "true"),
+                   ("license_options[commercial]", "true" if lic.get("commercial") else "false"),
+                   ("license_options[modify]", lic.get("modify") if lic.get("modify")
+                    in LICENSE_MODIFY else "no")]
+    if (o.get("location_tag") or "").strip():
+        fields.append(("location_tag", o["location_tag"].strip()[:100]))
     return fields
 
 

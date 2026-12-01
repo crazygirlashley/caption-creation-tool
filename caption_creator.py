@@ -260,6 +260,9 @@ _WHATS_NEW = {
         ("DeviantArt", [
             ("Gallery folders", "publish to as many folders as you like, subfolders "
              "included; premium and watchers-only folders are marked"),
+            ("More options", "Feature, free download, NoAI, display size and watermark, "
+             "Creative Commons license, location, a Sta.sh stack, and the picture's source "
+             "as the original link"),
             ("Suggest tags", "Send to DA can have your AI pick tags for the story from the "
              "ones TG caption posts on DeviantArt use most"),
             ("Description", "starts as \"Image Source: <link>\" (or \"AI generated\"), then "
@@ -12012,7 +12015,7 @@ class CaptionApp:
         mature_var = tk.BooleanVar(value=saved.get("mature", True))
         level_var = tk.StringVar(value=saved.get("mature_level", "strict"))
         class_vars = {c: tk.BooleanVar(value=c in saved.get("mature_classes", ["sexual"]))
-                      for c in da_client.MATURE_CLASSES[:3] + ("language",)}
+                      for c in da_client.MATURE_CLASSES}
         row = ttk.Frame(mature)
         row.pack(fill="x")
         ttk.Checkbutton(row, text="Mark as mature", variable=mature_var).pack(side="left")
@@ -12023,7 +12026,7 @@ class CaptionApp:
         row = ttk.Frame(mature)
         row.pack(fill="x", pady=(4, 0))
         labels = {"nudity": "Nudity", "sexual": "Sexual themes", "gore": "Violence / gore",
-                  "language": "Strong language"}
+                  "language": "Strong language", "ideology": "Ideology"}
         for c, var in class_vars.items():
             ttk.Checkbutton(row, text=labels[c], variable=var).pack(side="left", padx=(0, 8))
 
@@ -12054,6 +12057,8 @@ class CaptionApp:
             folder_picked.config(text=("In: " + ", ".join(names)) if names
                                  else "None picked — DeviantArt puts it in Featured.")
         folder_list.bind("<<ListboxSelect>>", _show_picked)
+        for _ev in ("<ButtonRelease-1>", "<KeyRelease>"):
+            folder_list.bind(_ev, lambda _e: dlg.after(1, _show_picked), add="+")
         flags = ttk.Frame(dlg)
         flags.pack(fill="x", padx=12, pady=(0, 8))
         ai_var = tk.BooleanVar(value=saved.get("ai_generated", False))
@@ -12061,6 +12066,83 @@ class CaptionApp:
         ttk.Checkbutton(flags, text="Image is AI-generated", variable=ai_var).pack(side="left")
         ttk.Checkbutton(flags, text="Allow comments", variable=comments_var).pack(
             side="left", padx=(14, 0))
+
+        # Everything else DeviantArt's submit page offers that its API takes.
+        extra_open = tk.BooleanVar(value=bool(saved.get("more_open", False)))
+        extra_btn = ttk.Button(dlg, style="Small.TButton")
+        extra_btn.pack(anchor="w", padx=12)
+        extra = ttk.LabelFrame(dlg, text="More DeviantArt options", padding=(10, 6))
+        feature_var = tk.BooleanVar(value=saved.get("feature", True))
+        download_var = tk.BooleanVar(value=saved.get("allow_free_download", False))
+        noai_var = tk.BooleanVar(value=saved.get("noai", False))
+        r = ttk.Frame(extra)
+        r.pack(fill="x")
+        ttk.Checkbutton(r, text="Feature it", variable=feature_var).pack(side="left")
+        ttk.Checkbutton(r, text="Free download of the file", variable=download_var).pack(
+            side="left", padx=(14, 0))
+        ttk.Checkbutton(r, text="Keep out of AI datasets (NoAI)", variable=noai_var).pack(
+            side="left", padx=(14, 0))
+        r = ttk.Frame(extra)
+        r.pack(fill="x", pady=(4, 0))
+        ttk.Label(r, text="Display size:").pack(side="left")
+        size_names = list(da_client.DISPLAY_SIZES.values())
+        size_var = tk.StringVar(value=da_client.DISPLAY_SIZES.get(
+            int(saved.get("display_resolution") or 0), "Original"))
+        ttk.Combobox(r, textvariable=size_var, values=size_names, state="readonly",
+                     width=9).pack(side="left", padx=6)
+        watermark_var = tk.BooleanVar(value=saved.get("add_watermark", False))
+        watermark_chk = ttk.Checkbutton(r, text="Add watermark", variable=watermark_var)
+        watermark_chk.pack(side="left", padx=(8, 0))
+        ttk.Label(r, text="(watermark needs a display size)", style="Muted.TLabel").pack(
+            side="left", padx=(4, 0))
+        lic_saved = saved.get("license") or {}
+        cc_var = tk.BooleanVar(value=lic_saved.get("creative_commons", False))
+        commercial_var = tk.BooleanVar(value=lic_saved.get("commercial", False))
+        modify_names = {"yes": "Yes", "share": "Share alike", "no": "No"}
+        modify_var = tk.StringVar(value=modify_names.get(lic_saved.get("modify"), "No"))
+        r = ttk.Frame(extra)
+        r.pack(fill="x", pady=(4, 0))
+        ttk.Checkbutton(r, text="Creative Commons license", variable=cc_var).pack(side="left")
+        ttk.Checkbutton(r, text="Commercial use", variable=commercial_var).pack(
+            side="left", padx=(10, 0))
+        ttk.Label(r, text="Changes:").pack(side="left", padx=(10, 0))
+        ttk.Combobox(r, textvariable=modify_var, values=list(modify_names.values()),
+                     state="readonly", width=10).pack(side="left", padx=4)
+        r = ttk.Frame(extra)
+        r.pack(fill="x", pady=(4, 0))
+        ttk.Label(r, text="Location:").pack(side="left")
+        location_var = tk.StringVar(value=saved.get("location_tag", ""))
+        ttk.Entry(r, textvariable=location_var, width=16).pack(side="left", padx=(4, 10))
+        ttk.Label(r, text="Sta.sh stack:").pack(side="left")
+        stack_var = tk.StringVar(value=saved.get("stash_stack", ""))
+        ttk.Entry(r, textvariable=stack_var, width=16).pack(side="left", padx=4)
+        source_url = (getattr(self, "_image_source_url", None) or "").strip()
+        link_var = tk.BooleanVar(value=bool(source_url) and saved.get("link_original", True))
+        if source_url:
+            ttk.Checkbutton(extra, variable=link_var,
+                            text="Link the picture's source as the original "
+                                 f"({_short_path(source_url, 50)})").pack(anchor="w",
+                                                                          pady=(4, 0))
+        ttk.Label(extra, style="Muted.TLabel", wraplength=440, justify="left",
+                  text="Subscription tiers, groups and subject tags aren't in DeviantArt's "
+                       "API — set those on DeviantArt.").pack(anchor="w", pady=(4, 0))
+
+        def _toggle_extra(flip: bool = True) -> None:
+            if flip:
+                extra_open.set(not extra_open.get())
+            if extra_open.get():
+                extra.pack(fill="x", padx=12, pady=(2, 8), after=extra_btn)
+                extra_btn.config(text="▾ More options")
+                # Make room: a shorter description box and folder list.
+                desc_box.config(height=4)
+                folder_list.config(height=4)
+            else:
+                extra.pack_forget()
+                extra_btn.config(text="▸ More options")
+                desc_box.config(height=8)
+                folder_list.config(height=6)
+        extra_btn.config(command=_toggle_extra)
+        _toggle_extra(flip=False)
 
         def load_folders() -> None:
             try:
@@ -12122,17 +12204,37 @@ class CaptionApp:
                 "galleryids": picked,
                 "ai_generated": ai_var.get(),
                 "allow_comments": comments_var.get(),
+                "feature": feature_var.get(),
+                "allow_free_download": download_var.get(),
+                "noai": noai_var.get(),
+                "display_resolution": next((k for k, v in da_client.DISPLAY_SIZES.items()
+                                            if v == size_var.get()), 0),
+                "add_watermark": watermark_var.get(),
+                "license": {"creative_commons": cc_var.get(),
+                            "commercial": commercial_var.get(),
+                            "modify": next((k for k, v in modify_names.items()
+                                            if v == modify_var.get()), "no")},
+                "location_tag": location_var.get().strip(),
+                "stash_stack": stack_var.get().strip(),
+                "link_original": link_var.get(),
+                "original_url": source_url if link_var.get() else "",
             }
             self._da_last_tags = tags_var.get()
             recent_store.set_setting("da_publish", {
                 k: options[k] for k in ("mature", "mature_level", "mature_classes",
-                                        "ai_generated", "allow_comments")}
-                | {"folders": picked})
+                                        "ai_generated", "allow_comments", "feature",
+                                        "allow_free_download", "noai", "display_resolution",
+                                        "add_watermark", "license", "location_tag",
+                                        "stash_stack", "link_original")}
+                | {"folders": picked, "more_open": extra_open.get()})
             result[0] = (title, description, fmt_var.get(), options)
             dlg.destroy()
 
         btn_row = ttk.Frame(dlg)
-        btn_row.pack(fill="x", padx=12, pady=(0, 12))
+        # Packed ahead of everything else (at the bottom) so Send stays on
+        # screen however tall the dialog gets.
+        btn_row.pack(fill="x", padx=12, pady=(0, 12), side="bottom",
+                     before=dlg.pack_slaves()[0])
         ttk.Button(btn_row, text="Send", command=_ok).pack(side="right", padx=(4, 0))
         ttk.Button(btn_row, text="Cancel", command=dlg.destroy).pack(side="right")
 
@@ -12283,9 +12385,10 @@ class CaptionApp:
                 return
 
             try:
+                opts = getattr(self, "_da_pub_options", None) or {}
                 stackid = da_client.da_stash_submit(
                     token, tmp_path, title, artist_comments=description,
-                    tags=(getattr(self, "_da_pub_options", None) or {}).get("tags"))
+                    tags=opts.get("tags"), options=opts)
                 self.root.after(0, lambda: self._da_upload_done(stackid, token, tmp_path))
             except Exception as exc:
                 log.exception("DA_UPLOAD_ERROR")
@@ -12326,6 +12429,18 @@ class CaptionApp:
             details.append(f"{len(options['tags'])} tags")
         if options.get("ai_generated"):
             details.append("AI-generated")
+        if options.get("noai"):
+            details.append("NoAI")
+        if options.get("display_resolution"):
+            details.append("shown at " + da_client.DISPLAY_SIZES.get(
+                int(options["display_resolution"]), "?")
+                + (" with watermark" if options.get("add_watermark") else ""))
+        if options.get("allow_free_download"):
+            details.append("free download")
+        if (options.get("license") or {}).get("creative_commons"):
+            details.append("Creative Commons")
+        if "feature" in options and not options["feature"]:
+            details.append("not featured")
         rating_lbl = ttk.Label(dlg, text="Publishing will post it as: " + " · ".join(details),
                                padding=(16, 0, 16, 6))
         if not options.get("mature", True):
