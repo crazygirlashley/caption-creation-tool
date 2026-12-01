@@ -134,5 +134,59 @@ class GenreImageTests(unittest.TestCase):
         self.assertIn("Show the closet.", msgs[0]["content"])
 
 
+class LoraAndDownloadTests(unittest.TestCase):
+    def test_loras_chain_in_comfy(self):
+        wf = image_gen.comfy_txt2img("m", "p", "n", 512, 768, 20, 7.0, "euler", "normal", 1,
+                                     loras=[("a.safetensors", 0.8), ("b.safetensors", 0.5)])
+        self.assertEqual(wf["l1"]["inputs"]["model"], ["1", 0])
+        self.assertEqual(wf["l2"]["inputs"]["model"], ["l1", 0])
+        self.assertEqual(wf["5"]["inputs"]["model"], ["l2", 0])
+        self.assertEqual(wf["2"]["inputs"]["clip"], ["l2", 1])
+
+    def test_loras_in_a1111_prompt(self):
+        p = image_gen.a1111_payload("m", "pos", "n", 512, 768, 20, 7.0, "euler", "normal", 1,
+                                    loras=[("detail.safetensors", 0.7)])
+        self.assertTrue(p["prompt"].endswith("<lora:detail:0.7>"))
+
+    def _resp(self, name="m.safetensors", status=200, body=b"abc"):
+        r = mock.Mock(status_code=status)
+        r.headers = {"content-disposition": f'attachment; filename="{name}"',
+                     "content-length": str(len(body))}
+        r.iter_content = lambda n: [body]
+        return r
+
+    def test_download_saves_safetensors(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        with mock.patch.object(image_gen.requests, "get", return_value=self._resp()):
+            path = image_gen.download_model("https://x/file", d)
+        self.assertTrue(path.endswith("m.safetensors"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"abc")
+
+    def test_download_refuses_pickles_and_bad_links(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        with mock.patch.object(image_gen.requests, "get",
+                               return_value=self._resp("model.ckpt")):
+            with self.assertRaises(image_gen.ImageGenError):
+                image_gen.download_model("https://x/file", d)
+        self.assertEqual(os.listdir(d), [])
+        with self.assertRaises(image_gen.ImageGenError):
+            image_gen.download_model("file:///c:/x", d)
+
+    def test_download_login_message(self):
+        import tempfile
+        with mock.patch.object(image_gen.requests, "get", return_value=self._resp(status=401)):
+            with self.assertRaisesRegex(image_gen.ImageGenError, "API key"):
+                image_gen.download_model("https://civitai.com/api/download/1",
+                                         tempfile.mkdtemp())
+
+    def test_model_dirs(self):
+        self.assertTrue(image_gen.model_dir("C:/M", image_gen.COMFY, "lora").endswith("loras"))
+        self.assertTrue(image_gen.model_dir("C:/M", image_gen.A1111, "model").endswith(
+            "Stable-diffusion"))
+
+
 if __name__ == "__main__":
     unittest.main()

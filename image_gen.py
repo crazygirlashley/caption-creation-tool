@@ -166,24 +166,49 @@ def comfy_checkpoints(base: str) -> list:
     return [str(n) for n in names]
 
 
+def comfy_loras(base: str) -> list:
+    """LoRA file names ComfyUI can load ([] if it lists none)."""
+    try:
+        r = requests.get(comfy_client._url(base, "/object_info/LoraLoader"), timeout=15)
+        r.raise_for_status()
+        info = r.json()["LoraLoader"]["input"]["required"]["lora_name"]
+    except requests.RequestException:
+        raise ImageGenError(comfy_client._unreachable(base)) from None
+    except (KeyError, ValueError, TypeError):
+        return []
+    return [str(n) for n in (info[0] if info and isinstance(info[0], list) else [])]
+
+
 def comfy_txt2img(ckpt: str, positive: str, negative: str, width: int, height: int,
                   steps: int, cfg: float, sampler: str, scheduler: str, seed: int,
-                  batch: int = 1) -> dict:
-    """A plain text-to-image workflow in ComfyUI's API format."""
-    return {
+                  batch: int = 1, loras: Optional[list] = None) -> dict:
+    """A plain text-to-image workflow in ComfyUI's API format. loras:
+    [(file name, strength)] chained between the model and the sampler."""
+    wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
-        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": positive, "clip": ["1", 1]}},
-        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["1", 1]}},
         "4": {"class_type": "EmptyLatentImage",
               "inputs": {"width": width, "height": height, "batch_size": max(1, batch)}},
+    }
+    model, clip = ["1", 0], ["1", 1]
+    for i, (name, strength) in enumerate(loras or []):
+        node = f"l{i + 1}"
+        wf[node] = {"class_type": "LoraLoader",
+                    "inputs": {"model": model, "clip": clip, "lora_name": name,
+                               "strength_model": float(strength),
+                               "strength_clip": float(strength)}}
+        model, clip = [node, 0], [node, 1]
+    wf.update({
+        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": positive, "clip": clip}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": clip}},
         "5": {"class_type": "KSampler",
-              "inputs": {"model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0],
+              "inputs": {"model": model, "positive": ["2", 0], "negative": ["3", 0],
                          "latent_image": ["4", 0], "seed": seed, "steps": steps, "cfg": cfg,
                          "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}},
         "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
         "7": {"class_type": "SaveImage",
               "inputs": {"images": ["6", 0], "filename_prefix": "caption_creator"}},
-    }
+    })
+    return wf
 
 
 def _comfy_run(base: str, wf: dict, progress: ProgressFn,
@@ -211,9 +236,22 @@ def a1111_models(base: str) -> list:
                             "(with --api)?") from None
 
 
+def a1111_loras(base: str) -> list:
+    try:
+        r = requests.get(comfy_client._url(base, "/sdapi/v1/loras"), timeout=15)
+        r.raise_for_status()
+        return [m.get("name") for m in r.json() if m.get("name")]
+    except (requests.RequestException, ValueError):
+        return []
+
+
 def a1111_payload(model: str, positive: str, negative: str, width: int, height: int,
                   steps: int, cfg: float, sampler: str, scheduler: str, seed: int,
-                  batch: int = 1) -> dict:
+                  batch: int = 1, loras: Optional[list] = None) -> dict:
+    # AUTOMATIC1111 / Forge take LoRAs as <lora:name:strength> in the prompt.
+    for name, strength in loras or []:
+        stem = re.sub(r"\.(safetensors|ckpt|pt)$", "", str(name), flags=re.I)
+        positive += f" <lora:{stem}:{float(strength):g}>"
     payload = {"prompt": positive, "negative_prompt": negative, "width": width,
                "height": height, "steps": steps, "cfg_scale": cfg, "seed": seed,
                "batch_size": max(1, batch), "n_iter": 1,
@@ -269,11 +307,96 @@ def list_models(backend: str, base: str) -> list:
     return comfy_checkpoints(base) if backend == COMFY else a1111_models(base)
 
 
+def list_loras(backend: str, base: str) -> list:
+    return comfy_loras(base) if backend == COMFY else a1111_loras(base)
+
+
+# ---------------------------------------------------------------- model files
+
+# Where each server keeps them, under its models folder.
+MODEL_SUBDIRS = {COMFY: {"model": "checkpoints", "lora": "loras"},
+                 A1111: {"model": "Stable-diffusion", "lora": "Lora"}}
+_SAFE_EXT = (".safetensors",)
+
+
+def model_dir(models_root: str, backend: str, kind: str) -> str:
+    import os
+    return os.path.join(models_root, MODEL_SUBDIRS.get(backend, MODEL_SUBDIRS[COMFY])[kind])
+
+
+def local_files(folder: str) -> list:
+    """Model / LoRA files in a folder (name, size in bytes), newest first."""
+    import os
+    if not folder or not os.path.isdir(folder):
+        return []
+    out = [(f, os.path.getsize(os.path.join(folder, f))) for f in os.listdir(folder)
+           if f.lower().endswith((".safetensors", ".ckpt", ".pt", ".gguf"))]
+    return sorted(out, key=lambda x: -os.path.getmtime(os.path.join(folder, x[0])))
+
+
+def _download_name(url: str, resp) -> str:
+    cd = resp.headers.get("content-disposition", "")
+    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', cd, re.I)
+    name = m.group(1) if m else url.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    name = re.sub(r'[<>:"/\\|?*]', "_", requests.utils.unquote(name)).strip() or "model"
+    return name
+
+
+def download_model(url: str, folder: str, progress: ProgressFn = lambda s: None,
+                   cancel: Optional[threading.Event] = None, token: str = "") -> str:
+    """Download a model or LoRA into folder; returns the saved path. Only
+    .safetensors files are kept (.ckpt / .pt files can run code when a server
+    loads them). Civitai links may need an API token."""
+    import os
+    if not url.startswith(("https://", "http://")):
+        raise ImageGenError("Paste a download link (https://…).")
+    headers = {"User-Agent": "CaptionCreator"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        resp = requests.get(url, stream=True, timeout=60, headers=headers,
+                            allow_redirects=True)
+    except requests.RequestException as e:
+        raise ImageGenError(f"Couldn't download: {e}") from None
+    if resp.status_code in (401, 403):
+        raise ImageGenError("The site wants a login for this file. For Civitai, add your API "
+                            "key (civitai.com → Account settings → API keys).")
+    if resp.status_code >= 400:
+        raise ImageGenError(f"Couldn't download: HTTP {resp.status_code}")
+    name = _download_name(url, resp)
+    if not name.lower().endswith(_SAFE_EXT):
+        resp.close()
+        raise ImageGenError(f"\"{name}\" isn't a .safetensors file. Only .safetensors models "
+                            "are downloaded — other formats can run code on your PC.")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    part = path + ".part"
+    total = int(resp.headers.get("content-length") or 0)
+    done = 0
+    try:
+        with open(part, "wb") as f:
+            for chunk in resp.iter_content(1 << 20):
+                if cancel is not None and cancel.is_set():
+                    raise ImageGenError("cancelled")
+                f.write(chunk)
+                done += len(chunk)
+                progress(f"Downloading {name}… {done / 1e6:.0f}"
+                         + (f" of {total / 1e6:.0f} MB" if total else " MB"))
+        os.replace(part, path)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+    return path
+
+
 def generate(backend: str, base: str, model: str, prompt: str, negative: str = "", *,
              preset: str = "light", shape: str = "Portrait", count: int = 1,
              steps: Optional[int] = None, cfg: Optional[float] = None,
              allow_explicit: bool = False, gif_workflow: str = "",
-             subject: str = "woman", tags: str = "",
+             subject: str = "woman", tags: str = "", loras: Optional[list] = None,
              progress: ProgressFn = lambda s: None,
              cancel: Optional[threading.Event] = None, seed: Optional[int] = None) -> list:
     """Make the picture(s). Returns a list of results, each a list of PIL
@@ -303,11 +426,12 @@ def generate(backend: str, base: str, model: str, prompt: str, negative: str = "
     if backend == COMFY:
         comfy_client.check(base)
         wf = comfy_txt2img(model, pos, neg, width, height, steps, cfg, p["sampler"],
-                           p["scheduler"], seed, count)
+                           p["scheduler"], seed, count, loras)
         files = _comfy_run(base, wf, progress, cancel)
     else:
         files = _a1111_run(base, a1111_payload(model, pos, neg, width, height, steps, cfg,
-                                               p["sampler"], p["scheduler"], seed, count),
+                                               p["sampler"], p["scheduler"], seed, count,
+                                               loras),
                            progress, cancel)
     out = []
     for _name, data in files:

@@ -155,3 +155,43 @@ class Placeholder:
             self.label.place(x=padx, y=pady)
         else:
             self.label.place_forget()
+
+
+class ScrollFrame(ttk.Frame):
+    """A frame whose contents scroll vertically: put widgets in .inner. The
+    mouse wheel scrolls it while the pointer is over it (and it isn't over
+    a widget that scrolls itself, like a Text or Listbox)."""
+
+    def __init__(self, master, **kw):
+        super().__init__(master, **kw)
+        self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
+        self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.bar.pack(side="right", fill="y")
+        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
+            self._win, width=e.width))
+        self.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self._wheel))
+        self.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
+        self.after_idle(self._match_bg)
+
+    def _match_bg(self) -> None:
+        try:
+            bg = ttk.Style().lookup("TFrame", "background") or self.cget("background")
+            self.canvas.configure(bg=bg)
+        except tk.TclError:
+            pass
+
+    def _wheel(self, e) -> None:
+        w = self.winfo_containing(e.x_root, e.y_root)
+        if isinstance(w, (tk.Text, tk.Listbox)):
+            return
+        if self.canvas.yview() != (0.0, 1.0):
+            self.canvas.yview_scroll(int(-e.delta / 120), "units")
+
+    def to_top(self) -> None:
+        self.canvas.yview_moveto(0)

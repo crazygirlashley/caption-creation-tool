@@ -366,12 +366,21 @@ are also off-limits.
 
 ## AI Pictures and GIFs (Optional)
 
-**File → AI Picture / GIF…** makes the caption's picture with Stable
-Diffusion running on your own PC (or another one you control), using any
-model you install — including unrestricted adult models. Pick a result and
-it opens as the caption picture, with **Image is AI-generated** ticked when
-you send it to DeviantArt and `Image Source: AI generated` in the
-description.
+The **AI Art** tab (also File → AI Picture / GIF…) makes the caption's
+picture with Stable Diffusion running on your own PC (or another one you
+control), using any model you install — including unrestricted adult
+models. Everything you make lands in the tab's **Gallery** (kept in
+`generated/` with its prompt): click to select it (its prompt shows),
+double-click or **Use** to make it the caption picture, **Reuse prompt** to
+start from it again, **Delete** to throw it away. A used picture gets
+**Image is AI-generated** ticked when you send it to DeviantArt and
+`Image Source: AI generated` in the description.
+
+Under **Model & server**: pick the model, add **LoRAs** (click to add, with a
+strength), set the server's **Models folder**, and **Download** a model or
+LoRA by pasting its link (Hugging Face, Civitai — add your Civitai API key
+for files that need a login). Only `.safetensors` files are downloaded:
+`.ckpt` / `.pt` files can run code on your PC.
 
 Caption Creator talks to one of two free servers (start it before you
 connect):
@@ -382,8 +391,9 @@ connect):
 | AUTOMATIC1111 / Forge / SD.Next (started with `--api`) | `http://127.0.0.1:7860` | pictures |
 
 Put model files (`.safetensors`) in the server's models folder
-(`ComfyUI/models/checkpoints`, or `models/Stable-diffusion` for
-AUTOMATIC1111 / Forge), then **Connect**. The model list fills in and, with
+(`ComfyUI/models/checkpoints` and `ComfyUI/models/loras`, or
+`models/Stable-diffusion` and `models/Lora` for AUTOMATIC1111 / Forge) — or
+download them from the tab — then **Connect**. The model list fills in and, with
 ComfyUI, **This PC** is set from your hardware:
 
 | Preset | For | Size | Notes |
