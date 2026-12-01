@@ -8765,6 +8765,7 @@ class CaptionApp:
             for w in grid.winfo_children():
                 w.destroy()
             files = self._gallery_files(self._GEN_DIR)
+            gal.config(text=f"Gallery ({len(files)})" if files else "Gallery")
             if not files:
                 ttk.Label(grid, style="Muted.TLabel", wraplength=340, justify="left",
                           text="Nothing yet — pictures you make show up here.").grid(
