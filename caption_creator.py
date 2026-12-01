@@ -267,6 +267,11 @@ _WHATS_NEW = {
              "ones TG caption posts on DeviantArt use most"),
             ("Description", "starts as \"Image Source: <link>\" (or \"AI generated\"), then "
              "\"Transcript:\" and the story"),
+            ("No blank GIFs", "DeviantArt shows a GIF blank when it has too many pixels "
+             "across all its frames, even under 80 MB — Fit under 80 MB now keeps it under "
+             "that too, and Send to DA warns first"),
+            ("Steadier uploads", "big files get more time, and an upload that stalls or "
+             "drops is sent again"),
         ]),
         ("Titles", [
             ("Title Archive", "File → Title Archive keeps every story title you've used. "
