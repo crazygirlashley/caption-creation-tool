@@ -9,17 +9,14 @@ show the theme's background color.
 """
 
 import os
-import shutil
 from typing import Optional
 
 from PIL import Image, ImageSequence
 
-import app_paths
 
 # Frames kept from an animated background: a full-window frame costs a few
 # MB as a Tk image, so long animations are thinned out (timing preserved).
 MAX_FRAMES = 40
-STORE_DIR = os.path.join(app_paths.BASE_DIR, "backgrounds")
 
 
 class Wallpaper:
@@ -75,16 +72,6 @@ class Wallpaper:
         if dim > 0:
             out = Image.blend(out, Image.new("RGB", out.size, tuple(dim_color)), min(0.95, dim))
         return out
-
-
-def store_copy(path: str) -> str:
-    """Copy a chosen background into the app's own backgrounds/ folder so
-    it keeps working if the original is moved or deleted. Returns the copy."""
-    os.makedirs(STORE_DIR, exist_ok=True)
-    dest = os.path.join(STORE_DIR, os.path.basename(path))
-    if os.path.abspath(dest) != os.path.abspath(path):
-        shutil.copyfile(path, dest)
-    return dest
 
 
 def load(path: Optional[str], scale: float = 1.0) -> Optional[Wallpaper]:

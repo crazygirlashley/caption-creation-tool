@@ -29,6 +29,11 @@ formats/*.json
 !formats/Text Message.json
 !formats/Text Boxes.json
 
+# personal theme pictures (Theme Editor copies a theme's background in as
+# <name>_background.<ext>) and AI-made 2.0 candidates
+themes/*_background.*
+themes/*_2.0_*
+
 # personal UI themes — only the built-in themes are committed by default
 # (Basic.json ships too, but as reference only — see themes.py)
 themes/*.json

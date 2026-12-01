@@ -243,6 +243,12 @@ def _title_matches_text(matches: list, limit: int = 5) -> str:
 # Release notes for the "What's new" window: version -> [(section, [(name, text)])].
 _WHATS_NEW = {
     "1.3.0": [
+        ("Themes", [
+            ("Backgrounds belong to themes", "Settings → Background is gone: each theme brings "
+             "its own background, and you change it (picture, fill or repeat, size, fade, "
+             "animation) in the Theme Editor. A background you'd picked before becomes your "
+             "own theme, \"<Theme> (my background)\""),
+        ]),
         ("AI writing", [
             ("Genres", "Write with AI has a Genre choice with each genre's rules built in, and "
              "options for the story: Auto Closet (the smart wardrobe that scans, transforms "
@@ -427,7 +433,7 @@ _WHATS_NEW = {
         ("Look & feel", [
             ("Editor view", "a roomy writing space with AI writing tools beside it"),
             ("Themes", "Bimbo, Sissy, Hypno, Pink Pill, Goth and French Maid, most with "
-             "animated backgrounds (Settings → Background to change or turn off)"),
+             "animated backgrounds (change them in the Theme Editor)"),
             ("Find Online", "sex.com added as a source"),
         ]),
     ],
@@ -3534,6 +3540,7 @@ class CaptionApp:
         self._canvas.bind("<Control-MouseWheel>", self._on_zoom_wheel)
         self._build_editor_view()  # needs the builder's caption box to exist
         self._build_builder_view()
+        self._migrate_custom_backgrounds()
         self._load_wallpaper()
         self._on_format_change()  # sync all fields to the initially-selected format
         self._apply_view()  # open in the last-used view (Editor by default)
@@ -5763,7 +5770,6 @@ class CaptionApp:
         menu = tk.Menu(self.root, tearoff=False)
         menu.add_command(label="DA Settings…", command=self._da_settings)
         menu.add_command(label="AI Writer Settings…", command=self._ai_settings_dialog)
-        menu.add_command(label="Background…", command=self._background_dialog)
         menu.add_separator()
         theme_menu = tk.Menu(menu, tearoff=False)
         # Rescan themes/ on every open (cheap — a handful of small JSON
@@ -9680,13 +9686,27 @@ class CaptionApp:
         dim_var = tk.DoubleVar(value=float(data.get("background_dim", 0.0)))
         ttk.Scale(modes, from_=0.0, to=0.85, variable=dim_var, length=140).pack(side="left")
 
+        size_row = ttk.Frame(picf)
+        size_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Label(size_row, text="Size:").pack(side="left", padx=(0, 4))
+        scale_var = tk.DoubleVar(value=float(data.get("background_scale", 1.0)))
+        tooltip(ttk.Scale(size_row, from_=0.2, to=2.0, variable=scale_var, length=140),
+                "How big the picture is drawn (mostly for Repeat).").pack(side="left")
+        animate_var = tk.BooleanVar(value=bool(data.get("background_animate", True)))
+        ttk.Checkbutton(size_row, text="Animate GIFs", variable=animate_var).pack(
+            side="left", padx=(12, 0))
+
         def _on_bg_opts(*_a) -> None:
             data["background_mode"] = mode_var.get()
             data["background_dim"] = round(self._safe_float(dim_var), 2)
+            data["background_scale"] = round(self._safe_float(scale_var) or 1.0, 2)
+            data["background_animate"] = bool(animate_var.get())
             if data.get("background"):
                 _changed()
         mode_var.trace_add("write", _on_bg_opts)
         dim_var.trace_add("write", _on_bg_opts)
+        scale_var.trace_add("write", _on_bg_opts)
+        animate_var.trace_add("write", _on_bg_opts)
         _show_bg()
 
         fontf = ttk.Frame(body)
@@ -10073,34 +10093,38 @@ class CaptionApp:
     _WALL_DEFAULTS = {"source": "theme", "path": "", "mode": "fit", "dim": 0.35,
                       "animate": True, "scale": 1.0, "gap": 0, "stagger": False}
 
-    def _saved_background(self, theme: Optional[str] = None) -> dict:
-        """The user's Background choice for a theme (default: the current
-        one) — each theme remembers its own. "source" is "theme" (the
-        theme's own background, if it has one — the default), "custom" (a
-        picture they picked) or "off". Falls back to the single app-wide
-        setting older versions saved."""
-        theme = theme or self._theme_name
-        per_theme = recent_store.get_setting("backgrounds", {}) or {}
-        saved = dict(per_theme.get(theme) or recent_store.get_setting("background", {}) or {})
-        if "source" not in saved:  # settings from before themes had backgrounds
-            saved["source"] = ("custom" if saved.get("path") and saved.get("mode") not in
-                               (None, "off") else "theme")
-        cfg = {**self._WALL_DEFAULTS, **{k: v for k, v in saved.items()
-                                          if k in self._WALL_DEFAULTS}}
-        if cfg["mode"] not in ("fit", "tile"):
-            cfg["mode"] = "fit"
-        return cfg
-
     def _wall_settings(self) -> Optional[dict]:
-        """The background actually shown right now, or None."""
-        saved = self._saved_background()
-        if saved["source"] == "custom" and saved["path"]:
-            return saved
-        if saved["source"] == "theme":
-            theme_bg = themes.theme_background(self._theme_name)
-            if theme_bg:
-                return {**self._WALL_DEFAULTS, **theme_bg, "source": "theme"}
-        return None
+        """The background shown right now: the theme's own, or None. (A
+        background belongs to its theme — change it in the Theme Editor.)"""
+        theme_bg = themes.theme_background(self._theme_name)
+        return {**self._WALL_DEFAULTS, **theme_bg} if theme_bg else None
+
+    def _migrate_custom_backgrounds(self) -> None:
+        """Older versions let each theme have its own picked background
+        (Settings → Background). Backgrounds now belong to themes, so an
+        active one becomes the user's own theme — "<Theme> (my background)"
+        — and is switched to if it was showing."""
+        per_theme = recent_store.get_setting("backgrounds", None)
+        if per_theme is None:
+            return
+        for theme, saved in (per_theme or {}).items():
+            path = (saved or {}).get("path") or ""
+            if (saved or {}).get("source") != "custom" or not os.path.isfile(path):
+                continue
+            try:
+                data = themes.theme_data(theme)
+                data.update(name=f"{theme} (my background)", background=path,
+                            background_mode=saved.get("mode", "fit"),
+                            background_dim=float(saved.get("dim", 0.0)),
+                            background_animate=bool(saved.get("animate", True)),
+                            background_scale=float(saved.get("scale", 1.0)))
+                name = themes.save_custom_theme(data)
+                log.info("BACKGROUND_MIGRATED  %s -> theme %s", theme, name)
+                if theme == self._theme_name:
+                    themes.save_theme(name)
+            except (OSError, ValueError, KeyError) as e:
+                log.info("BACKGROUND_MIGRATE_FAILED  %s: %s", theme, e)
+        recent_store.set_setting("backgrounds", None)
 
     def _load_wallpaper(self) -> None:
         self._wall_cfg = self._wall_settings() or dict(self._WALL_DEFAULTS, mode="off")
@@ -10188,123 +10212,6 @@ class CaptionApp:
         # Background animation is capped at ~16fps to keep CPU use low.
         delay = max(60, self._wall.durations[self._wall_idx])
         self._wall_job = self.root.after(delay, self._wall_tick)
-
-    def _background_dialog(self) -> None:
-        cfg = self._saved_background()
-        theme_bg = themes.theme_background(self._theme_name)
-        dlg = tk.Toplevel(self.root)
-        dlg.title("App Background")
-        dlg.transient(self.root)
-        dlg.resizable(False, False)
-        body = ttk.Frame(dlg, padding=16)
-        body.pack(fill="both", expand=True)
-        body.columnconfigure(1, weight=1)
-
-        source_var = tk.StringVar(value=cfg["source"])
-        path_var = tk.StringVar(value=cfg["path"])
-        mode_var = tk.StringVar(value=cfg["mode"])
-        dim_var = tk.DoubleVar(value=float(cfg["dim"]))
-        scale_var = tk.DoubleVar(value=float(cfg.get("scale", 1.0)))
-        anim_var = tk.BooleanVar(value=bool(cfg["animate"]))
-
-        ttk.Label(body, text="App background", style="Heading.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(body, text=f"Shown behind the Editor and the Caption Builder. Each theme "
-                             f"remembers its own — this is for {self._theme_name}.",
-                  style="Muted.TLabel", wraplength=400).grid(
-            row=1, column=0, columnspan=3, sticky="w", pady=(2, 12))
-
-        theme_label = (f"Use the {self._theme_name} theme's background"
-                       + ("" if theme_bg else "  (this theme has none)"))
-        ttk.Radiobutton(body, text=theme_label, value="theme", variable=source_var,
-                        command=lambda: _apply()).grid(row=2, column=0, columnspan=3, sticky="w")
-        ttk.Radiobutton(body, text="My own picture or GIF", value="custom", variable=source_var,
-                        command=lambda: _apply()).grid(row=3, column=0, columnspan=3,
-                                                       sticky="w", pady=(4, 0))
-
-        own = ttk.Frame(body, padding=(22, 6, 0, 0))
-        own.grid(row=4, column=0, columnspan=3, sticky="ew")
-        own.columnconfigure(1, weight=1)
-        ttk.Label(own, text="Picture:").grid(row=0, column=0, sticky="w")
-        name_lbl = ttk.Label(own, text=os.path.basename(cfg["path"]) or "(none chosen)", width=30)
-        name_lbl.grid(row=0, column=1, sticky="w", padx=6)
-
-        def _choose() -> None:
-            p = filedialog.askopenfilename(
-                parent=dlg, title="Choose a background image or GIF",
-                filetypes=[("Images & GIFs", "*.png *.jpg *.jpeg *.gif *.webp *.bmp"),
-                           ("All files", "*.*")])
-            if not p:
-                return
-            if wallpaper.load(p) is None:
-                messagebox.showerror("App Background", "That file couldn't be opened as an image.",
-                                     parent=dlg)
-                return
-            path_var.set(p)
-            name_lbl.config(text=os.path.basename(p))
-            source_var.set("custom")
-            _apply()
-
-        ttk.Button(own, text="Choose…", style="Small.TButton", command=_choose).grid(row=0, column=2)
-        ttk.Label(own, text="Layout:").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        modes = ttk.Frame(own)
-        modes.grid(row=1, column=1, columnspan=2, sticky="w", padx=6, pady=(8, 0))
-        for label, value in (("Fit to window", "fit"), ("Tile pattern", "tile")):
-            ttk.Radiobutton(modes, text=label, value=value, variable=mode_var,
-                            command=lambda: _apply()).pack(side="left", padx=(0, 12))
-        ttk.Label(own, text="Dim:").grid(row=2, column=0, sticky="w", pady=(8, 0))
-        dim_row = ttk.Frame(own)
-        dim_row.grid(row=2, column=1, columnspan=2, sticky="ew", padx=6, pady=(8, 0))
-        dim_lbl = ttk.Label(dim_row, width=5)
-        ttk.Scale(dim_row, from_=0, to=0.85, variable=dim_var, orient="horizontal",
-                  command=lambda _v: (dim_lbl.config(text=f"{dim_var.get():.0%}"),
-                                      _schedule_apply())).pack(side="left", fill="x", expand=True)
-        dim_lbl.config(text=f"{dim_var.get():.0%}")
-        dim_lbl.pack(side="left", padx=(6, 0))
-        ttk.Label(own, text="Size:").grid(row=3, column=0, sticky="w", pady=(8, 0))
-        size_row = ttk.Frame(own)
-        size_row.grid(row=3, column=1, columnspan=2, sticky="ew", padx=6, pady=(8, 0))
-        size_lbl = ttk.Label(size_row, width=5)
-        ttk.Scale(size_row, from_=0.2, to=2.0, variable=scale_var, orient="horizontal",
-                  command=lambda _v: (size_lbl.config(text=f"{scale_var.get():.0%}"),
-                                      _schedule_apply())).pack(side="left", fill="x", expand=True)
-        size_lbl.config(text=f"{scale_var.get():.0%}")
-        size_lbl.pack(side="left", padx=(6, 0))
-        ttk.Checkbutton(own, text="Animate GIFs", variable=anim_var,
-                        command=lambda: _apply()).grid(row=4, column=1, columnspan=2, sticky="w",
-                                                       padx=6, pady=(8, 0))
-
-        ttk.Radiobutton(body, text="No background", value="off", variable=source_var,
-                        command=lambda: _apply()).grid(row=5, column=0, columnspan=3,
-                                                       sticky="w", pady=(8, 0))
-        job = {"id": None}
-
-        def _schedule_apply() -> None:
-            if job["id"]:
-                dlg.after_cancel(job["id"])
-            job["id"] = dlg.after(200, _apply)
-
-        def _apply() -> None:
-            job["id"] = None
-            p = path_var.get()
-            if source_var.get() == "custom" and p and os.path.isfile(p):
-                try:
-                    p = wallpaper.store_copy(p)
-                except OSError:
-                    pass
-                path_var.set(p)
-            if source_var.get() == "custom" and not p:
-                return  # wait for a picture to be chosen
-            per_theme = dict(recent_store.get_setting("backgrounds", {}) or {})
-            per_theme[self._theme_name] = {
-                "source": source_var.get(), "path": p, "mode": mode_var.get(),
-                "dim": round(float(dim_var.get()), 2), "animate": bool(anim_var.get()),
-                "scale": round(float(scale_var.get()), 2)}
-            recent_store.set_setting("backgrounds", per_theme)
-            self._load_wallpaper()
-
-        ttk.Button(body, text="Done", style="Accent.TButton", command=dlg.destroy).grid(
-            row=6, column=0, columnspan=3, sticky="e", pady=(16, 0))
 
     def _apply_view(self) -> None:
         view = self._view_var.get()
