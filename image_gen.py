@@ -57,8 +57,10 @@ class ImageGenError(Exception):
 PRESETS = {
     "light": dict(label="Light — no graphics card (CPU)", long=768, short=512, steps=20, cfg=7.0,
                   sampler="euler_ancestral", scheduler="normal", frames=8,
-                  note="SD 1.5-size models (2-4 GB). About 1-5 minutes a picture on a "
-                       "CPU; GIFs are very slow. Close other big programs first."),
+                  note="SD 1.5-size models (2-4 GB; needs about 4 GB of free memory). "
+                       "On a CPU, roughly 1-2 minutes per step: use an LCM model or the LCM "
+                       "LoRA (6 steps) and make one picture at a time. GIFs are very slow. "
+                       "Close other big programs first."),
     "standard": dict(label="Standard — 6-10 GB graphics card", long=1216, short=832, steps=25,
                      cfg=6.0, sampler="dpmpp_2m", scheduler="karras", frames=16,
                      note="SDXL / Pony-size models (6-7 GB). About 10-40 seconds a picture."),

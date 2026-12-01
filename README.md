@@ -398,7 +398,7 @@ ComfyUI, **This PC** is set from your hardware:
 
 | Preset | For | Size | Notes |
 |---|---|---|---|
-| Light | no graphics card (CPU) | 512×768 | SD 1.5-size models; 1–5 min a picture; close other big programs |
+| Light | no graphics card (CPU) | 512×768 | SD 1.5-size models; ~1–2 min per step on a CPU with 8 GB RAM — use an LCM model or the LCM LoRA (6 steps), one picture at a time, other big programs closed |
 | Standard | 6–10 GB graphics card | 832×1216 | SDXL / Pony-size models; 10–40 s a picture |
 | High | 12 GB+ graphics card | 1024×1536 | SDXL / Pony / Flux-size models; GIFs work well |
 
