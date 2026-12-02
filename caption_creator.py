@@ -249,10 +249,15 @@ _WHATS_NEW = {
              "you switch away and back"),
             ("Large preview", "click a result to see it large (GIFs play) with its post; Use "
              "this picture — or double-click a result — takes it to the Caption Builder"),
+            ("Sites", "every post is tagged with its site, and Sites buttons (with counts) "
+             "show one site's results at a time"),
             ("All images in place", "a post's other pictures open right in the results instead "
              "of a separate window, and results wrap to the window's width"),
         ]),
         ("Look and feel", [
+            ("Settings page", "⚙ Settings opens a page instead of a menu and windows: pick a "
+             "theme from previews, set up the AI writer and DeviantArt, and read What's new for "
+             "any version. Esc or Back to work returns to what you were doing"),
             ("Text boxes", "caption, header, footer and AI boxes use the app's font instead of a "
              "typewriter font"),
             ("Tidier", "scroll bars show only when there's something to scroll; Single-Frame "
@@ -3570,6 +3575,7 @@ class CaptionApp:
         self._build_builder_view()
         self._build_ai_view()
         self._build_find_view()
+        self._build_settings_view()
         self._migrate_custom_backgrounds()
         self._load_wallpaper()
         self._on_format_change()  # sync all fields to the initially-selected format
@@ -3619,7 +3625,7 @@ class CaptionApp:
         # now instead of as standalone toolbar buttons.
         self._settings_btn = tooltip(
             ttk.Button(bar, text="⚙  Settings", command=self._open_settings_menu),
-            "Theme, app background, AI writer and DeviantArt settings")
+            "Settings: theme, AI writer, DeviantArt and what's new")
         self._settings_btn.pack(side="right", padx=4)
         # Editor (write the caption) / Caption Builder (put it on the image).
         self._view_var = tk.StringVar(value=recent_store.get_setting("view", "editor"))
@@ -5802,48 +5808,230 @@ class CaptionApp:
     # ------------------------------------------------------------------
 
     def _open_settings_menu(self) -> None:
-        menu = tk.Menu(self.root, tearoff=False)
-        menu.add_command(label="DA Settings…", command=self._da_settings)
-        menu.add_command(label="AI Writer Settings…", command=self._ai_settings_dialog)
-        menu.add_separator()
-        theme_menu = tk.Menu(menu, tearoff=False)
-        # Rescan themes/ on every open (cheap — a handful of small JSON
-        # files) so a theme dropped in while the app is running shows up
-        # without needing a restart, same spirit as the formats ↺ reload.
-        theme_names = ["basic"] + sorted(themes.get_palettes(force_reload=True).keys())
-        for key in theme_names:
-            label = "Basic" if key == "basic" else key
-            theme_menu.add_radiobutton(
-                label=label, value=key, variable=self._theme_var,
-                command=lambda k=key: self._set_theme(k))
-        theme_menu.add_separator()
-        theme_menu.add_command(label="Theme Editor…", command=self._theme_editor)
-        menu.add_cascade(label="Theme", menu=theme_menu)
-        menu.add_separator()
-        menu.add_command(label=f"What's New in {_app_version()}…",
-                         command=lambda: self._show_whats_new(force=True))
+        """The toolbar's ⚙ Settings: the Settings page (a view, like the
+        others), or back to where you were if it's already showing."""
+        if self._view_var.get() == "settings":
+            self._settings_back()
+            return
+        self._open_settings_page(getattr(self, "_settings_page", "look"))
 
-        x = self._settings_btn.winfo_rootx()
-        y = self._settings_btn.winfo_rooty() + self._settings_btn.winfo_height()
-        try:
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
+    _SETTINGS_PAGES = (("look", "🎨  Look & theme"), ("ai", "✍  AI writer"),
+                       ("da", "🖼  DeviantArt"), ("whatsnew", "✨  What's new"))
+
+    def _open_settings_page(self, page: str) -> None:
+        if self._view_var.get() != "settings":
+            self._view_before_settings = self._view_var.get()
+        self._settings_page = page
+        self._settings_page_var.set(page)
+        self._view_var.set("settings")
+        self._apply_view()
+        self._show_settings_page(page)
+
+    def _settings_back(self) -> None:
+        self._view_var.set(getattr(self, "_view_before_settings", None) or "builder")
+        self._apply_view()
+
+    def _build_settings_view(self) -> None:
+        """Settings as a page: a menu of sections on the left, the chosen
+        section on the right, on a card over the theme's background."""
+        sv = tk.Canvas(self.root, highlightthickness=0, bd=0, bg=self.root.cget("bg"))
+        self._settings_view = sv
+        self._settings_wall_item = sv.create_image(0, 0, anchor="nw", tags=("wall",))
+        card = ttk.Frame(sv, padding=(12, 10))
+        self._settings_card_win = sv.create_window(0, 0, window=card, anchor="nw")
+        sv.bind("<Configure>", lambda _e: self._layout_settings())
+        nav = ttk.Frame(card, width=210)
+        nav.pack(side="left", fill="y")
+        nav.pack_propagate(False)
+        ttk.Label(nav, text="⚙  Settings", style="Heading.TLabel").pack(anchor="w",
+                                                                       pady=(0, 10))
+        self._settings_page_var = tk.StringVar(value="look")
+        for key, label in self._SETTINGS_PAGES:
+            ttk.Radiobutton(nav, text=label, value=key, variable=self._settings_page_var,
+                            style="View.Toolbutton",
+                            command=lambda k=key: self._open_settings_page(k)).pack(
+                fill="x", pady=(0, 3))
+        tooltip(ttk.Button(nav, text="←  Back to work", command=self._settings_back),
+                "Back to the view you came from (Esc)").pack(side="bottom", fill="x")
+        ttk.Label(nav, text=f"Caption Creator {_app_version()}", style="Muted.TLabel").pack(
+            side="bottom", anchor="w", pady=(0, 8))
+        ttk.Separator(card, orient="vertical").pack(side="left", fill="y", padx=14)
+        self._settings_scroll = ScrollFrame(card)
+        self._settings_scroll.pack(side="left", fill="both", expand=True)
+        sv.bind_all("<Escape>", lambda _e: self._view_var.get() == "settings"
+                    and self._settings_back(), add="+")
+
+    def _layout_settings(self) -> None:
+        sv = getattr(self, "_settings_view", None)
+        if sv is None:
+            return
+        w, h = sv.winfo_width(), sv.winfo_height()
+        if w <= 1 or h <= 1:
+            return
+        on = self._wall_active()
+        margin = 22 if on else 4
+        top = margin if on else 0
+        sv.coords(self._settings_card_win, margin, top)
+        sv.itemconfigure(self._settings_card_win, width=max(300, w - 2 * margin),
+                         height=max(100, h - top - margin))
+        self._update_wall_items()
+
+    def _show_settings_page(self, page: str) -> None:
+        body = self._settings_scroll.inner
+        for w in body.winfo_children():
+            w.destroy()
+        self._settings_scroll.to_top()
+        page_box = ttk.Frame(body, padding=(0, 0, 16, 16))
+        page_box.pack(fill="both", expand=True, anchor="nw")
+        {"look": self._settings_look_page, "ai": self._settings_ai_page,
+         "da": self._settings_da_page, "whatsnew": self._settings_whats_new_page}.get(
+            page, self._settings_look_page)(page_box)
+
+    @staticmethod
+    def _settings_heading(parent, title: str, intro: str = "") -> None:
+        ttk.Label(parent, text=title, style="Heading.TLabel").pack(anchor="w")
+        if intro:
+            ttk.Label(parent, text=intro, style="Muted.TLabel", wraplength=720,
+                      justify="left").pack(anchor="w", pady=(4, 12))
+
+    def _settings_look_page(self, parent) -> None:
+        self._settings_heading(parent, "Look & theme",
+                               "Pick a theme — it changes the colors, the font and the "
+                               "background picture behind the views. Make your own from "
+                               "any of them in the Theme Editor.")
+        names = ["basic"] + sorted(themes.get_palettes(force_reload=True).keys())
+        grid = ttk.Frame(parent)
+        grid.pack(anchor="w")
+        cols = 4
+        for i, key in enumerate(names):
+            pal = themes.get_palettes().get(key) if key != "basic" else None
+            acc = themes.accent(key)
+            colors = ([pal.get("bg", "#f0f0f0"), pal.get("panel", "#ffffff"), acc["accent"],
+                       pal.get("fg", "#000000")] if pal else
+                      ["#f0f0f0", "#ffffff", "#3c78d8", "#000000"])
+            on = key == self._theme_name
+            cell = ttk.Frame(grid, padding=6, style="Card.TFrame" if on else "TFrame")
+            cell.grid(row=i // cols, column=i % cols, padx=(0, 10), pady=(0, 10), sticky="n")
+            sw = tk.Canvas(cell, width=150, height=58, highlightthickness=3 if on else 1,
+                           highlightbackground=acc["accent"] if on else "#777777", bd=0,
+                           cursor="hand2", bg=colors[0])
+            sw.pack()
+            sw.create_rectangle(10, 10, 140, 48, fill=colors[1], outline="")
+            sw.create_rectangle(18, 18, 70, 40, fill=colors[2], outline="")
+            sw.create_text(105, 29, text="Aa", fill=colors[3], font=("Segoe UI", 13, "bold"))
+            lbl = ttk.Label(cell, text=("✓ " if on else "") + ("Basic" if key == "basic"
+                                                                else key),
+                            style="Card.TLabel" if on else "TLabel", cursor="hand2")
+            lbl.pack(pady=(4, 0))
+            if themes.theme_background(key):
+                ttk.Label(cell, text="with background", style="Muted.TLabel").pack()
+            for w in (sw, lbl):
+                w.bind("<Button-1>", lambda _e, k=key: (self._set_theme(k),
+                                                         self._show_settings_page("look")))
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", pady=(6, 0))
+        ttk.Button(row, text="🖌  Theme Editor…", command=self._theme_editor).pack(side="left")
+        ttk.Label(row, text="Change colors, the font and the background picture — saved "
+                            "as your own theme.", style="Muted.TLabel").pack(side="left",
+                                                                            padx=10)
+
+    def _settings_ai_page(self, parent) -> None:
+        self._settings_heading(parent, "AI writer",
+                               "The local AI model that writes and edits caption stories, "
+                               "and (optional) the picture model that looks at your "
+                               "picture. Pictures themselves are made in the 🎨 AI Art view.")
+        form = ttk.Frame(parent)
+        form.pack(anchor="w", fill="x")
+        self._ai_settings_dialog(parent=form)
+
+    def _settings_da_page(self, parent) -> None:
+        self._settings_heading(parent, "DeviantArt",
+                               "Send captions to DeviantArt (Sta.sh, then publish) from the "
+                               "app. It needs your own free DeviantArt app's Client ID.")
+        logged = da_client.da_has_cached_token()
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", pady=(0, 14))
+        ttk.Label(row, text="● Logged in" if logged else "● Not logged in",
+                  foreground="#2e9e5b" if logged else "#999999").pack(side="left")
+        ttk.Button(row, text="Log out" if logged else "Log in…",
+                   command=lambda: ((self._da_logout if logged else self._da_login)(),
+                                    self.root.after(300, lambda: self._view_var.get() ==
+                                                    "settings" and
+                                                    self._show_settings_page("da")))).pack(
+            side="left", padx=(12, 0))
+        form = ttk.Frame(parent)
+        form.pack(anchor="w")
+        ttk.Label(form, text="Client ID:").grid(row=0, column=0, sticky="w")
+        cid = tk.StringVar(value=da_client.load_client_id() or "")
+        ttk.Entry(form, textvariable=cid, width=36).grid(row=0, column=1, padx=8)
+        saved = ttk.Label(form, text="", style="Muted.TLabel")
+
+        def _save() -> None:
+            if cid.get().strip():
+                da_client.save_client_id(cid.get().strip())
+                saved.config(text="✓ Saved.")
+        ttk.Button(form, text="Save", style="Accent.TButton", command=_save).grid(
+            row=0, column=2)
+        saved.grid(row=0, column=3, padx=8)
+        ttk.Label(parent, style="Muted.TLabel", wraplength=720, justify="left", text=(
+            "Register an app at deviantart.com/developers to get a Client ID. Set its OAuth2 "
+            f"redirect URI to exactly http://127.0.0.1:{da_client.REDIRECT_PORT} (DeviantArt "
+            "needs an exact match, port included).")).pack(anchor="w", pady=(10, 0))
+
+    def _settings_whats_new_page(self, parent) -> None:
+        versions = sorted(_WHATS_NEW, key=_version_key, reverse=True)
+        current = _app_version()
+        pick = tk.StringVar(value=current if current in _WHATS_NEW else versions[0])
+        top = ttk.Frame(parent)
+        top.pack(fill="x")
+        ttk.Label(top, text="What's new", style="Heading.TLabel").pack(side="left")
+        ttk.Label(top, text="in version", style="Muted.TLabel").pack(side="left", padx=(12, 4))
+        box = tk.Text(parent, wrap="word", relief="flat", padx=4, pady=8, cursor="arrow",
+                      spacing1=2, spacing3=4, height=30, highlightthickness=0,
+                      bg=self.root.cget("bg"), fg=themes.classic_colors(self._theme_name)["fg"])
+
+        def _fill(*_a) -> None:
+            box.config(state="normal")
+            box.delete("1.0", "end")
+            self._fill_whats_new(box, _WHATS_NEW[pick.get()])
+            box.config(state="disabled")
+        ttk.Combobox(top, textvariable=pick, values=versions, state="readonly",
+                     width=8).pack(side="left")
+        pick.trace_add("write", _fill)
+        box.pack(fill="both", expand=True, pady=(8, 0))
+        _fill()
+
+    @staticmethod
+    def _fill_whats_new(box: tk.Text, notes: list) -> None:
+        box.tag_configure("h", font=("Segoe UI", 11, "bold"), spacing1=10, spacing3=4)
+        box.tag_configure("b", lmargin1=8, lmargin2=24)
+        box.tag_configure("name", font=("Segoe UI", 10, "bold"))
+        for section, items in notes:
+            box.insert("end", section + "\n", "h")
+            for name, text in items:
+                box.insert("end", "•  ", "b")
+                box.insert("end", name, ("b", "name"))
+                box.insert("end", f" — {text}\n", "b")
 
     # ------------------------------------------------------------------
     # AI writer — caption stories from a prompt, via a local LLM
     # (see ai_writer.py)
     # ------------------------------------------------------------------
 
-    def _ai_settings_dialog(self) -> Optional[dict]:
+    def _ai_settings_dialog(self, parent: Optional[tk.Misc] = None) -> Optional[dict]:
         """Server address / model picker. Returns the saved settings, or
-        None if cancelled."""
+        None if cancelled. With `parent`, the same form is built into it
+        (the Settings page) instead of a window, and returns at once."""
         settings = ai_writer.load_settings()
-        dlg = tk.Toplevel(self.root)
-        dlg.title("AI Writer Settings")
-        dlg.transient(self.root)
-        dlg.resizable(False, False)
-        body = ttk.Frame(dlg, padding=12)
+        embedded = parent is not None
+        if embedded:
+            dlg = parent
+        else:
+            dlg = tk.Toplevel(self.root)
+            dlg.title("AI Writer Settings")
+            dlg.transient(self.root)
+            dlg.resizable(False, False)
+        body = ttk.Frame(dlg, padding=0 if embedded else 12)
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
 
@@ -5893,10 +6081,12 @@ class CaptionApp:
         vision_box.grid(row=7, column=1, sticky="ew", padx=6)
 
         def _get_vision() -> None:
-            dlg.grab_release()
+            if not embedded:
+                dlg.grab_release()
             tag = self._ai_vision_setup_dialog()
             if dlg.winfo_exists():
-                dlg.grab_set()
+                if not embedded:
+                    dlg.grab_set()
                 if tag:
                     vision_var.set(tag)
                     _refresh_models()
@@ -5958,9 +6148,16 @@ class CaptionApp:
                                      parent=dlg)
                 return
             result[0] = new
-            dlg.destroy()
+            if embedded:
+                status.config(text="✓ Saved.")
+            else:
+                dlg.destroy()
 
         def _auto_setup() -> None:
+            if embedded:
+                if self._ai_setup_dialog():
+                    self._show_settings_page("ai")      # show what was installed
+                return
             dlg.grab_release()
             new = self._ai_setup_dialog()
             if not dlg.winfo_exists():
@@ -5974,10 +6171,15 @@ class CaptionApp:
         btns = ttk.Frame(body)
         btns.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(12, 0))
         ttk.Button(btns, text="Install a model for me…", command=_auto_setup).pack(side="left")
-        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="right")
-        ttk.Button(btns, text="Save", command=_save).pack(side="right", padx=(0, 6))
+        if not embedded:
+            ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="right")
+        ttk.Button(btns, text="Save", style="Accent.TButton" if embedded else "TButton",
+                   command=_save).pack(side="right", padx=(0, 6))
 
         _refresh_models()
+        if embedded:
+            body.pack_configure(anchor="w", fill="none")
+            return None
         dlg.grab_set()
         self.root.wait_window(dlg)
         return result[0]
@@ -10518,6 +10720,9 @@ class CaptionApp:
         if getattr(self, "_find_view", None) is not None:
             self._find_view.configure(bg=self.root.cget("bg"))
             self._layout_find()
+        if getattr(self, "_settings_view", None) is not None:
+            self._settings_view.configure(bg=self.root.cget("bg"))
+            self._layout_settings()
         self._redraw_preview_bg()
         if self._wall is not None and self._wall.animated and self._wall_cfg["animate"]:
             self._wall_job = self.root.after(self._wall.durations[0], self._wall_tick)
@@ -10558,6 +10763,10 @@ class CaptionApp:
         if self._view_var.get() == "editor":
             photo = self._wall_photo((ed.winfo_width(), ed.winfo_height()))
             ed.itemconfigure(self._editor_wall_item, image=photo or "")
+        elif self._view_var.get() == "settings" and getattr(self, "_settings_view", None):
+            sv = self._settings_view
+            sv.itemconfigure(self._settings_wall_item, image=self._wall_photo(
+                (sv.winfo_width(), sv.winfo_height())) or "")
         elif self._view_var.get() == "find" and getattr(self, "_find_view", None):
             fv = self._find_view
             fv.itemconfigure(self._find_wall_item, image=self._wall_photo(
@@ -10608,7 +10817,7 @@ class CaptionApp:
             if view == "editor":
                 self._view_var.set("builder")
                 view = "builder"
-        else:
+        elif view != "settings":            # the app reopens in a work view
             recent_store.set_setting("view", view)
         leaving = getattr(self, "_shown_view", None)
         if leaving == view:
@@ -10629,7 +10838,8 @@ class CaptionApp:
         self._shown_view = view
         self._update_single_frame_visibility()
         for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
-                            ("ai", self._ai_view), ("find", self._find_view)):
+                            ("ai", self._ai_view), ("find", self._find_view),
+                            ("settings", self._settings_view)):
             if name != view:
                 frame.pack_forget()
         if view == "editor":
@@ -10638,6 +10848,9 @@ class CaptionApp:
             self._editor_box.focus_set()
             self._update_editor_preview()
             self.root.after_idle(self._layout_editor)
+        elif view == "settings":
+            self._settings_view.pack(side="top", fill="both", expand=True)
+            self.root.after_idle(self._layout_settings)
         elif view == "find":
             self._find_view.pack(side="top", fill="both", expand=True)
             self.root.after_idle(self._layout_find)
@@ -11628,6 +11841,9 @@ class CaptionApp:
                                justify="left")
         status_lbl.pack(side="top", anchor="w")
         self._wl_status_lbl = status_lbl
+        self._wl_site_var = tk.StringVar(value="All")
+        self._wl_sites_row = ttk.Frame(win)
+        self._wl_sites_row.pack(side="top", fill="x")
 
         nav_row = ttk.Frame(win, padding=(0, 6, 0, 0))
         nav_row.pack(side="bottom", fill="x")
@@ -11692,6 +11908,28 @@ class CaptionApp:
         prev_btn.config(command=lambda: self._wl_run_search(max(1, self._wl_page - 1)))
         next_btn.config(command=lambda: self._wl_run_search(self._wl_page + 1))
 
+    _WL_SITE_COLORS = {"Barnorama": "#2e86c1", "AcidCow": "#16a085",
+                       "Wikimedia Commons": "#7f8c8d", "sex.com": "#c0392b",
+                       "redgifs": "#e74c3c", "pornpics": "#d35400", "xgroovy": "#8e44ad",
+                       "porngifs": "#b03a2e"}
+
+    def _wl_update_sites_row(self) -> None:
+        """Site buttons with how many posts each has, to show one site's
+        results only (All shows everything)."""
+        row = self._wl_sites_row
+        for w in row.winfo_children():
+            w.destroy()
+        counts = collections.Counter(b["site"] for b in self._wl_blocks)
+        if len(counts) < 2:
+            if self._wl_site_var.get() != "All" and not counts:
+                self._wl_site_var.set("All")
+            return
+        ttk.Label(row, text="Sites:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+        for name, n in [("All", len(self._wl_blocks))] + sorted(counts.items()):
+            ttk.Radiobutton(row, text=f"{name} ({n})", value=name, variable=self._wl_site_var,
+                            style="View.Toolbutton", command=self._wl_apply_filter_all
+                            ).pack(side="left", padx=(0, 2))
+
     def _wl_show_empty_state(self) -> None:
         """Before any search: what to do, and recent searches to click."""
         f = self._wl_results_frame
@@ -11754,7 +11992,8 @@ class CaptionApp:
         self._wl_big.config(bg=self.root.cget("bg"))
         self._wl_big.clear("Loading…")
         self._wl_use_btn.config(state="disabled")
-        self._wl_post_btn.config(state="normal" if post_url else "disabled")
+        self._wl_post_btn.config(state="normal" if (post_url or "").startswith("http")
+                                 else "disabled")
         self._wl_big_title.config(text=title)
         if not self._wl_use_btn.winfo_manager():
             self._wl_use_btn.pack(fill="x", pady=(8, 0))
@@ -11796,6 +12035,10 @@ class CaptionApp:
         if not cur or not cur.get("path"):
             return
         self._wl_prev = None                # the file now belongs to the caption
+        old = self._wl_sel_btn
+        if old is not None and old.winfo_exists():
+            old.config(relief="flat", bd=2, bg=self._wl_cell_bg())
+        self._wl_sel_btn = None
         self._wl_big.clear(self._WL_PICK_HINT)
         self._wl_big_title.config(text="")
         self._wl_use_btn.pack_forget()
@@ -11881,6 +12124,8 @@ class CaptionApp:
         self._wl_thumbs = []
         self._wl_image_buttons = []
         self._wl_blocks: list = []
+        self._wl_site_var.set("All")
+        self._wl_update_sites_row()
         # A fresh token per search — the Entry is never disabled while a
         # search is in flight (only the buttons are), so pressing Enter
         # again before the first request returns can start a second one.
@@ -12005,6 +12250,9 @@ class CaptionApp:
         if not self._wl_search_alive(token):
             return
         header = ttk.Frame(self._wl_results_frame)
+        site = web_lookup.site_name(post_url)
+        tk.Label(header, text=site, bg=self._WL_SITE_COLORS.get(site, "#555555"), fg="white",
+                 padx=5, font=("TkDefaultFont", 8, "bold")).pack(side="left", padx=(0, 6))
         if mature:
             # Explicit (porn) sources are labelled as such.
             tk.Label(header, text="🔞 MATURE", bg="#c0392b", fg="white", padx=4,
@@ -12020,8 +12268,9 @@ class CaptionApp:
         strip = ttk.Frame(self._wl_results_frame)
         block = {"title": post_title, "header": header, "header_label": header_label,
                  "strip": strip, "cells": [], "items": items, "post_url": post_url,
-                 "more": None, "expanded": False, "token": token}
+                 "more": None, "expanded": False, "token": token, "site": site}
         self._wl_blocks.append(block)
+        self._wl_update_sites_row()
         for item in items[:_WL_STRIP_CANDIDATES]:
             self._wl_add_cell(block, item)
         if len(items) > _WL_MAX_IMAGES_PER_POST:
@@ -12127,6 +12376,11 @@ class CaptionApp:
         candidate has loaded and none pass."""
         if not block["strip"].winfo_exists():
             return
+        site_pick = self._wl_site_var.get()
+        if site_pick != "All" and block.get("site") != site_pick:
+            block["header"].pack_forget()
+            block["strip"].pack_forget()
+            return
         visible = [c for c in block["cells"] if self._wl_cell_visible(c)]
         shown = visible if block.get("expanded") else visible[:_WL_MAX_IMAGES_PER_POST]
         for c in block["cells"]:
@@ -12162,12 +12416,18 @@ class CaptionApp:
         if all_loaded and not visible:
             block["header"].pack_forget()
             block["strip"].pack_forget()
-        elif not block["header"].winfo_ismapped():
+        elif not block["header"].winfo_manager():
             block["header"].pack(side="top", anchor="w", pady=(10, 4))
             block["strip"].pack(side="top", anchor="w", pady=(0, 4))
 
     def _wl_apply_filter_all(self) -> None:
-        for block in getattr(self, "_wl_blocks", []):
+        blocks = getattr(self, "_wl_blocks", [])
+        # Unpack every post first so they're packed back in their order.
+        for block in blocks:
+            if block["header"].winfo_exists():
+                block["header"].pack_forget()
+                block["strip"].pack_forget()
+        for block in blocks:
             self._wl_layout_block(block)
 
     def _wl_apply_thumb(self, photo: ImageTk.PhotoImage, button: tk.Button) -> None:
@@ -14764,35 +15024,7 @@ class CaptionApp:
                 recent_store.get(k) for k in ("files", "projects", "searches"))
             if not existing_user or version not in _WHATS_NEW:
                 return
-        notes = _WHATS_NEW.get(version) or _WHATS_NEW[max(_WHATS_NEW, key=_version_key)]
-        dlg = tk.Toplevel(self.root)
-        dlg.title(f"What's new in Caption Creator {version}")
-        dlg.transient(self.root)
-        dlg.geometry("640x560")
-        body = ttk.Frame(dlg, padding=16)
-        body.pack(fill="both", expand=True)
-        ttk.Label(body, text=f"What's new in {version}", style="Heading.TLabel").pack(anchor="w")
-        frame = ttk.Frame(body)
-        frame.pack(fill="both", expand=True, pady=(10, 10))
-        box = tk.Text(frame, wrap="word", relief="flat", padx=10, pady=8, cursor="arrow",
-                      font=("Segoe UI", 10), spacing1=2, spacing3=4)
-        sb = ttk.Scrollbar(frame, command=box.yview)
-        box.config(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        box.pack(side="left", fill="both", expand=True)
-        box.tag_configure("h", font=("Segoe UI", 11, "bold"), spacing1=10, spacing3=4)
-        box.tag_configure("b", lmargin1=8, lmargin2=24)
-        box.tag_configure("name", font=("Segoe UI", 10, "bold"))
-        for section, items in notes:
-            box.insert("end", section + "\n", "h")
-            for name, text in items:
-                box.insert("end", "•  ", "b")
-                box.insert("end", name, ("b", "name"))
-                box.insert("end", f" — {text}\n", "b")
-        box.config(state="disabled")
-        ttk.Button(body, text="Got it", style="Accent.TButton", command=dlg.destroy).pack(
-            anchor="e")
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._open_settings_page("whatsnew")
 
     def _startup_checks(self) -> None:
         """After the window is up: offer an autosaved session, then show

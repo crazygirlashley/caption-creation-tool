@@ -260,6 +260,29 @@ def extract_keywords(text: str, max_words: int = 6) -> str:
 _VAGUE_HINTS = {"sexy", "hot", "cute", "gorgeous", "stunning", "beautiful", "pretty", "beauty"}
 
 
+_SITE_NAMES = {
+    "barnorama.com": "Barnorama", "acidcow.com": "AcidCow",
+    "commons": "Wikimedia Commons", "commons.wikimedia.org": "Wikimedia Commons",
+    "sexcom": "sex.com", "sex.com": "sex.com", "redgifs": "redgifs", "redgifs.com": "redgifs",
+    "pornpics.com": "pornpics", "xgroovy": "xgroovy", "xgroovy.com": "xgroovy",
+    "porngifs": "porngifs", "porngifs.com": "porngifs",
+}
+
+
+def site_name(post_url: str) -> str:
+    """A post's site, for showing and filtering results: from its web
+    address, or from the "source:..." key the API-based sources use."""
+    if "://" in post_url:
+        host = urllib.parse.urlparse(post_url).netloc.lower()
+        host = host[4:] if host.startswith("www.") else host
+        for domain, name in _SITE_NAMES.items():
+            if "." in domain and (host == domain or host.endswith("." + domain)):
+                return name
+        return host
+    prefix = post_url.split(":", 1)[0].lower()
+    return _SITE_NAMES.get(prefix, prefix or "?")
+
+
 def similar_query(title: str) -> str:
     """Search query for "More like this" on a result: the post title's
     descriptive words (hair color, gender, body type, clothing), with

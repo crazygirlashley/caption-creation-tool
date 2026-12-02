@@ -217,3 +217,15 @@ class TextDetectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SiteNameTests(unittest.TestCase):
+    def test_names(self):
+        f = wl.site_name
+        self.assertEqual(f("https://www.barnorama.com/123-girls.html"), "Barnorama")
+        self.assertEqual(f("https://acidcow.com/pics/1-x.html"), "AcidCow")
+        self.assertEqual(f("redgifs:blonde:1"), "redgifs")
+        self.assertEqual(f("sexcom:pictures:red:straight:1"), "sex.com")
+        self.assertEqual(f("commons:beach:1"), "Wikimedia Commons")
+        self.assertEqual(f("https://www.pornpics.com/galleries/x/"), "pornpics")
+        self.assertEqual(f("https://example.org/a"), "example.org")
