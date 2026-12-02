@@ -278,7 +278,10 @@ _WHATS_NEW = {
              "large preview and what it was made from; use it (straight to the Caption Builder), "
              "reuse the prompt or delete it. GIFs play in the preview; search by prompt, genre or "
              "model, show only pictures or GIFs, move with the arrow keys, and Hide settings to "
-             "give the gallery the whole window"),
+             "give the gallery the whole window — a Describe bar above the gallery still makes "
+             "pictures then"),
+            ("Compare", "Ctrl+click two to four pictures and Compare shows them side by side, "
+             "each with its own Use button"),
             ("Models and LoRAs", "pick a model, add LoRAs with a strength, and download "
              ".safetensors models or LoRAs by link (Hugging Face, Civitai)"),
             ("From my story", "your AI writer turns the story into the picture prompt"),
@@ -8821,6 +8824,10 @@ class CaptionApp:
         del_btn = ttk.Button(gtool, text="Delete", style="Small.TButton", state="disabled")
         del_btn.pack(side="left", padx=(6, 0))
         tooltip(del_btn, "Delete the selected picture (or press Delete).")
+        cmp_btn = ttk.Button(gtool, text="⇆ Compare", style="Small.TButton", state="disabled")
+        cmp_btn.pack(side="left", padx=(6, 0))
+        tooltip(cmp_btn, "Ctrl+click two to four pictures, then compare them side by side.")
+        state["compare"] = []
         tooltip(ttk.Button(gtool, text="📂 Folder", style="Small.TButton",
                            command=lambda: (os.makedirs(self._GEN_DIR, exist_ok=True),
                                             os.startfile(self._GEN_DIR))),
@@ -8867,14 +8874,110 @@ class CaptionApp:
         gal_status = ttk.Label(gal, text="", wraplength=700, justify="left")
         status_labels.append(gal_status)
 
+        quick_row = ttk.Frame(gal)
+        ttk.Label(quick_row, text="✏ Describe:").pack(side="left")
+        quick_var = tk.StringVar()
+        q_entry = ttk.Entry(quick_row, textvariable=quick_var)
+        q_entry.pack(side="left", fill="x", expand=True, padx=(4, 6))
+        tooltip(q_entry, "The picture's description — the same one as in the settings.\n"
+                         "Enter makes it; genre, shape, count and the rest come from the\n"
+                         "settings.")
+        q_gen = ttk.Button(quick_row, text="Make it", style="Accent.TButton",
+                           command=lambda: _generate())
+        q_gen.pack(side="left")
+        q_stop = ttk.Button(quick_row, text="Stop", state="disabled",
+                            command=lambda: state["cancel"] and state["cancel"].set())
+        q_stop.pack(side="left", padx=(6, 0))
+        q_entry.bind("<Return>", lambda _e: q_gen.instate(["!disabled"]) and _generate())
+        state["quick_sync"] = False
+
+        def _quick_to_prompt(*_a) -> None:
+            if state["quick_sync"]:
+                return
+            prompt_box.delete("1.0", "end")
+            prompt_box.insert("1.0", quick_var.get())
+            prompt_hint.update()
+        quick_var.trace_add("write", _quick_to_prompt)
+
+        def _prompt_to_quick() -> None:
+            state["quick_sync"] = True
+            quick_var.set(" ".join(prompt_box.get("1.0", "end-1c").split()))
+            state["quick_sync"] = False
+
         def _show_gal_status() -> None:
             if self._ai_settings_hidden:
-                gal_status.pack(fill="x", pady=(6, 0), after=find_row)
+                _prompt_to_quick()
+                quick_row.pack(fill="x", pady=(6, 0), after=find_row)
+                gal_status.pack(fill="x", pady=(4, 0), after=quick_row)
             else:
+                quick_row.pack_forget()
                 gal_status.pack_forget()
         _show_gal_status()
         split = ttk.Frame(gal)
         split.pack(fill="both", expand=True, pady=(6, 0))
+        cmp_frame = ttk.Frame(gal)
+
+        def _mark_compare() -> None:
+            accent = themes.accent(self._theme_name)["accent"]
+            picked = state["compare"]
+            for w in grid.winfo_children():
+                if getattr(w, "_path", None) is None:
+                    continue
+                on = w._path in picked
+                w.configure(highlightthickness=4 if on else 0, highlightbackground=accent,
+                            highlightcolor=accent)
+            cmp_btn.config(text=f"⇆ Compare ({len(picked)})" if picked else "⇆ Compare",
+                           state="normal" if len(picked) >= 2 else "disabled")
+
+        def _toggle_compare(path: str) -> str:
+            picked = state["compare"]
+            if path in picked:
+                picked.remove(path)
+            else:
+                picked.append(path)
+                del picked[:-4]                  # four at most: the oldest drops off
+            _mark_compare()
+            return "break"
+
+        def _close_compare() -> None:
+            for w in cmp_frame.winfo_children():
+                w.destroy()
+            cmp_frame.pack_forget()
+            split.pack(fill="both", expand=True, pady=(6, 0))
+
+        def _compare() -> None:
+            picked = [p for p in state["compare"] if os.path.exists(p)]
+            if len(picked) < 2:
+                return
+            w_all, h_all = split.winfo_width(), split.winfo_height()
+            split.pack_forget()
+            cmp_frame.pack(fill="both", expand=True, pady=(6, 0))
+            top = ttk.Frame(cmp_frame)
+            top.pack(fill="x")
+            ttk.Button(top, text="← Back to the gallery", style="Small.TButton",
+                       command=_close_compare).pack(side="left")
+            ttk.Label(top, text=f"Comparing {len(picked)} pictures", style="Muted.TLabel"
+                      ).pack(side="left", padx=(10, 0))
+            row = ttk.Frame(cmp_frame)
+            row.pack(fill="both", expand=True, pady=(8, 0))
+            col_w = max(120, (w_all - 12 * len(picked)) // len(picked))
+            box = (col_w - 8, max(160, h_all - 140))
+            for i, path in enumerate(picked):
+                col = ttk.Frame(row)
+                col.grid(row=0, column=i, sticky="n", padx=6)
+                row.columnconfigure(i, weight=1, uniform="cmp")
+                prev = AnimatedPreview(col, bg=self.root.cget("bg"), cursor="hand2")
+                prev.pack()
+                prev.show(path, box)
+                prev.bind("<Double-Button-1>", lambda _e, p=path: _use(p))
+                meta = self._gallery_meta(path)
+                ttk.Label(col, text=os.path.basename(path) + (
+                    "\n" + meta["model"] if meta.get("model") else ""),
+                    style="Muted.TLabel", wraplength=col_w - 8, justify="center").pack(
+                    pady=(4, 0))
+                ttk.Button(col, text="Use this one  →", style="Accent.TButton",
+                           command=lambda p=path: _use(p)).pack(pady=(6, 0))
+        cmp_btn.config(command=_compare)
         # The selected picture, large, with what it was made from.
         detail = ttk.Frame(split, width=290)
         detail.pack(side="right", fill="y", padx=(10, 0))
@@ -8992,6 +9095,7 @@ class CaptionApp:
                                 bg=self.root.cget("bg"), takefocus=True)
                 cell._path = path
                 cell.bind("<Button-1>", lambda _e, p=path, c=cell: (_select(p), c.focus_set()))
+                cell.bind("<Control-Button-1>", lambda _e, p=path: _toggle_compare(p))
                 cell.bind("<Double-Button-1>", lambda _e, p=path: _use(p))
                 cell.bind("<Button-3>", lambda e, p=path: _gallery_menu(e, p))
                 cell.bind("<Delete>", lambda _e: _delete())
@@ -9002,6 +9106,8 @@ class CaptionApp:
             if len(files) > state["show"]:
                 more_btn.grid(row=0, column=0)      # marks it shown; _place_cells moves it
             _place_cells()
+            state["compare"] = [p for p in state["compare"] if p in files]
+            _mark_compare()
             keep = select or state["selected"]
             _select(keep if keep in files else None)
         more_btn.config(command=lambda: (state.update(show=state["show"] + 48),
@@ -9549,18 +9655,22 @@ class CaptionApp:
                                    "server first.", foreground="#c0392b")
                 srv_open.set(True)
                 _toggle_srv(flip=False)
+                if self._ai_settings_hidden:
+                    _toggle_side()
                 return
             if not model_var.get() and kind_var.get() != "gif":
                 status.config(text="⚠ Connect to your server and pick a model (Model & "
                                    "server).", foreground="#c0392b")
                 srv_open.set(True)
                 _toggle_srv(flip=False)
+                if self._ai_settings_hidden:
+                    _toggle_side()
                 return
             _save_settings()
             cancel = threading.Event()
             state["cancel"] = cancel
-            gen_btn.config(state="disabled")
-            stop_btn.config(state="normal")
+            for b, on in ((gen_btn, False), (q_gen, False), (stop_btn, True), (q_stop, True)):
+                b.config(state="normal" if on else "disabled")
             _hint, tags, subject = genres.image_hint(_genre())
             if people_var.get() == "No":
                 tags, subject = "", "none"
@@ -9615,8 +9725,9 @@ class CaptionApp:
 
                 def _done() -> None:
                     state["cancel"] = None
-                    gen_btn.config(state="normal")
-                    stop_btn.config(state="disabled")
+                    for b, on in ((gen_btn, True), (q_gen, True), (stop_btn, False),
+                                  (q_stop, False)):
+                        b.config(state="normal" if on else "disabled")
                     if err:
                         status.config(text=f"⚠ {err}", foreground="#c0392b")
                         return

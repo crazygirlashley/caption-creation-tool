@@ -377,7 +377,9 @@ double-click it, press Enter or **Use for this caption** to make it the caption
 picture and go to the Caption Builder (GIFs play in the large preview; the arrow
 keys move through the gallery; **Search** finds pictures by prompt, genre, model
 or LoRA, and **All / Pictures / GIFs** narrows it; **◀ Hide settings** gives the
-gallery the whole window, and progress shows above it while a picture is made), **Reuse prompt** to
+gallery the whole window, with a **Describe** bar and **Make it** above it so you can
+keep making pictures, and progress shows there too; **Ctrl+click** two to four
+pictures and **⇆ Compare** shows them side by side, each with its own **Use**), **Reuse prompt** to
 start from it again, **Delete** to throw it away. A used picture gets
 **Image is AI-generated** ticked when you send it to DeviantArt and
 `Image Source: AI generated` in the description.
