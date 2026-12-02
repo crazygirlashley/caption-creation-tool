@@ -8,6 +8,13 @@ A Windows desktop app for creating X-Change-style captioned images, animated GIF
 
 ---
 
+
+**Start page:** the app opens on a start page with four ways in — Write a story,
+Open a picture, Make one with AI, Find one online — and your recent pictures and
+projects. Turn it off with the checkbox at its foot; **File → Start page** shows it
+any time. Saved files and other news appear as a note at the bottom-right that
+fades away (Saved notes have **Show in folder**).
+
 ## Screenshots
 
 **Caption Builder** — a picture with its caption panel (a *cga*-style format, panel color picked from the picture):

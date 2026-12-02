@@ -302,3 +302,140 @@ class AnimatedPreview(tk.Label):
         photo, dur = self._frames[self._i]
         self.config(image=photo)
         self._job = self.after(dur, self._tick)
+
+
+def hover_ring(widget: tk.Widget, hover_color, normal_color, skip=None) -> tk.Widget:
+    """Show a soft colored ring (the widget's background around its padding)
+    while the mouse is over it. hover_color / normal_color are functions,
+    so a theme switch is followed; skip() true leaves the widget alone
+    (e.g. while it's the selected one, which has its own look)."""
+    def _enter(_e) -> None:
+        if not (skip and skip()):
+            try:
+                widget.configure(bg=hover_color())
+            except tk.TclError:
+                pass
+
+    def _leave(_e) -> None:
+        if not (skip and skip()):
+            try:
+                widget.configure(bg=normal_color())
+            except tk.TclError:
+                pass
+    widget.bind("<Enter>", _enter, add="+")
+    widget.bind("<Leave>", _leave, add="+")
+    return widget
+
+
+def _blend(c1: str, c2: str, t: float, widget: tk.Widget) -> str:
+    """Color t of the way from c1 to c2 (any Tk color names)."""
+    a = [v / 257 for v in widget.winfo_rgb(c1)]
+    b = [v / 257 for v in widget.winfo_rgb(c2)]
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(a, b))
+
+
+class Toast:
+    """A small note card at the bottom-right of the window ("Saved",
+    "Open a picture first") that slides in, stays a few seconds and fades
+    out — instead of a message box you have to click away. One at a time:
+    a new one replaces the last. Hovering keeps it up."""
+
+    _current = None
+
+    def __init__(self, root: tk.Misc, title: str, text: str = "", *, colors: dict,
+                 kind: str = "info", ms: int = 3500, action=None, bottom: int = 34):
+        if Toast._current is not None:
+            Toast._current.close(fade=False)
+        Toast._current = self
+        self.root, self.colors, self._job = root, colors, None
+        self.bg, self.fg, self.muted = colors["panel"], colors["fg"], colors["muted"]
+        stripe = {"warn": colors.get("warn", "#e0a030"), "error": colors.get("error", "#d9534f")
+                  }.get(kind, colors["accent"])
+        self.frame = tk.Frame(root, bg=colors["border"], bd=0)       # 1px border
+        inner = tk.Frame(self.frame, bg=self.bg)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        self._stripe = tk.Frame(inner, bg=stripe, width=4)
+        self._stripe.pack(side="left", fill="y")
+        body = tk.Frame(inner, bg=self.bg, padx=14, pady=10)
+        body.pack(side="left", fill="both", expand=True)
+        self._labels = []
+        t = tk.Label(body, text=title, bg=self.bg, fg=self.fg, anchor="w", justify="left",
+                     font=("Segoe UI", 10, "bold"), wraplength=340)
+        t.pack(anchor="w")
+        self._labels.append((t, self.fg))
+        if text:
+            m = tk.Label(body, text=text, bg=self.bg, fg=self.muted, anchor="w",
+                         justify="left", font=("Segoe UI", 9), wraplength=340)
+            m.pack(anchor="w", pady=(2, 0))
+            self._labels.append((m, self.muted))
+        if action:
+            label, fn = action
+            a = tk.Label(body, text=label, bg=self.bg, fg=colors["accent"], cursor="hand2",
+                         font=("Segoe UI", 9, "bold"))
+            a.pack(anchor="w", pady=(6, 0))
+            a.bind("<Button-1>", lambda _e: (fn(), self.close()))
+            self._labels.append((a, colors["accent"]))
+        close = tk.Label(inner, text="✕", bg=self.bg, fg=self.muted, cursor="hand2",
+                         font=("Segoe UI", 9), padx=8)
+        close.pack(side="right", anchor="n", pady=6)
+        close.bind("<Button-1>", lambda _e: self.close())
+        self._labels.append((close, self.muted))
+        self._frames = [inner, body]
+        self._hover = False
+        for w in [self.frame, inner, body] + [l for l, _c in self._labels]:
+            w.bind("<Enter>", lambda _e: self._set_hover(True), add="+")
+            w.bind("<Leave>", lambda _e: self._set_hover(False), add="+")
+        self._bottom, self._ms = bottom, ms
+        self._slide(0)
+
+    def _set_hover(self, on: bool) -> None:
+        self._hover = on
+        if not on and self._job is None and self.frame.winfo_exists():
+            self._job = self.root.after(1500, self._start_fade)
+
+    def _slide(self, step: int, steps: int = 7) -> None:
+        if not self.frame.winfo_exists():
+            return
+        t = (step / steps)
+        ease = 1 - (1 - t) ** 3
+        self.frame.place(in_=self.root, relx=1.0, rely=1.0, anchor="se", x=-16,
+                         y=-self._bottom + int(18 * (1 - ease)))
+        self.frame.lift()
+        if step < steps:
+            self.root.after(16, lambda: self._slide(step + 1, steps))
+        else:
+            self._job = self.root.after(self._ms, self._start_fade)
+
+    def _start_fade(self, step: int = 0, steps: int = 10) -> None:
+        self._job = None
+        if not self.frame.winfo_exists():
+            return
+        if self._hover and step == 0:
+            return                       # _set_hover restarts the timer on leave
+        target = self.root.cget("bg")
+        t = step / steps
+        try:
+            for w in self._frames:
+                w.configure(bg=_blend(self.bg, target, t, w))
+            for lbl, fg in self._labels:
+                lbl.configure(bg=_blend(self.bg, target, t, lbl), fg=_blend(fg, target, t, lbl))
+            self.frame.configure(bg=_blend(self.colors["border"], target, t, self.frame))
+            self._stripe.configure(bg=_blend(self._stripe.cget("bg"), target, t / 2, self.frame))
+        except tk.TclError:
+            pass
+        if step < steps:
+            self._job = self.root.after(30, lambda: self._start_fade(step + 1, steps))
+        else:
+            self.close(fade=False)
+
+    def close(self, fade: bool = False) -> None:
+        if self._job is not None:
+            try:
+                self.root.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+        if Toast._current is self:
+            Toast._current = None
+        if self.frame.winfo_exists():
+            self.frame.destroy()

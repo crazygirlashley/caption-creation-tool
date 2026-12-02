@@ -48,7 +48,8 @@ import title_archive
 import used_media
 import spellcheck
 import wallpaper
-from ui_widgets import AnimatedPreview, Placeholder, ScrollFrame, ToggleSwitch, tooltip
+from ui_widgets import (AnimatedPreview, Placeholder, ScrollFrame, Toast, ToggleSwitch,
+                        hover_ring, tooltip)
 import themes
 import web_lookup
 from app_paths import BASE_DIR, RESOURCE_DIR
@@ -255,6 +256,13 @@ _WHATS_NEW = {
              "of a separate window, and results wrap to the window's width"),
         ]),
         ("Look and feel", [
+            ("Start page", "the app opens on a start page — Write a story, Open a picture, "
+             "Make one with AI or Find one online, and your recent pictures and projects "
+             "(File → Start page; it can be turned off)"),
+            ("Notes instead of pop-ups", "Saved (with Show in folder), \"open a picture first\" "
+             "and similar news slide in at the bottom-right and fade away — no OK to click"),
+            ("Hover", "pictures in the AI Art gallery and Find Online, and the themes in "
+             "Settings, light up under the mouse"),
             ("Write with AI", "opens as a panel in the Editor, right beside the story it "
              "writes, instead of a separate window; its Settings button opens the Settings page"),
             ("Section headings", "every Caption Builder tab is grouped under small headings "
@@ -3619,6 +3627,7 @@ class CaptionApp:
         self._build_ai_view()
         self._build_find_view()
         self._build_settings_view()
+        self._build_home_view()
         self._migrate_custom_backgrounds()
         self._load_wallpaper()
         self._on_format_change()  # sync all fields to the initially-selected format
@@ -4218,7 +4227,7 @@ class CaptionApp:
         self._flush_editor()
         story = self._text_box.get("1.0", "end-1c")
         if not story.strip():
-            messagebox.showinfo("Text on image", "Write or paste the story first.")
+            self._toast("Text on image", "Write or paste the story first.")
             return
         raw = self._gather_raw_params() if self._frames else None
         dlg = tk.Toplevel(self.root)
@@ -5059,7 +5068,7 @@ class CaptionApp:
             return
         faces = self._faces()
         if faces is None:
-            messagebox.showinfo("Move off faces", "Face detection isn't available.")
+            self._toast("Move off faces", "Face detection isn't available.")
             return
         if not faces:
             self._status.config(text="No faces found in the picture.")
@@ -5072,11 +5081,11 @@ class CaptionApp:
     def _zoom_to_face(self) -> None:
         faces = self._faces(framed=False)
         if faces is None:
-            messagebox.showinfo("Zoom to face", "Open a picture first." if not self._frames
-                                else "Face detection isn't available.")
+            self._toast("Zoom to face", "Open a picture first." if not self._frames
+                        else "Face detection isn't available.")
             return
         if not faces:
-            messagebox.showinfo("Zoom to face", "No face was found in this picture.")
+            self._toast("Zoom to face", "No face was found in this picture.")
             return
         zoom, px, py = _zoom_to_face(faces[0])
         self._zoom_var.set(zoom)
@@ -5157,8 +5166,8 @@ class CaptionApp:
 
     def _tb_save_style(self) -> None:
         if self._tb_sel is None:
-            messagebox.showinfo("Save style", "Select the text box whose look you want to "
-                                              "save first.")
+            self._toast("Save style", "Select the text box whose look you want to "
+                                      "save first.")
             return
         name = simpledialog.askstring(
             "Save style", "Name this style (e.g. the character who speaks this way):",
@@ -5175,6 +5184,7 @@ class CaptionApp:
         self._tb_refresh_styles()
         self._tb_style_var.set(name)
         self._status.config(text=f"Saved the \"{name}\" style.")
+        self._toast(f"Saved the \"{name}\" style")
 
     def _tb_delete_style(self) -> None:
         name = self._tb_style_var.get()
@@ -5705,7 +5715,7 @@ class CaptionApp:
 
     def _cz_add(self, style: str) -> None:
         if not self._frames:
-            messagebox.showinfo("Censor", "Open a picture first.")
+            self._toast("Censor", "Open a picture first.")
             return
         self._censors.append({"x": 0.35, "y": 0.4, "w": 0.3, "h": 0.2, "style": style,
                               "color": "#000000"})
@@ -5918,6 +5928,206 @@ class CaptionApp:
     # Settings menu (top-right gear button) — DA Settings and theme choice
     # ------------------------------------------------------------------
 
+    # ------------------------------------------------------------------
+    # Start page — what to do first, and recent work
+    # ------------------------------------------------------------------
+    _HOME_TILES = (
+        ("writer", "Write a story", "Type it, paste it, or have your AI model write it.",
+         "_home_write"),
+        ("open", "Open a picture", "An image, GIF or video from your PC to caption.",
+         "_home_open"),
+        ("ai", "Make one with AI", "Describe it and make a picture or GIF on your own PC.",
+         "_home_ai"),
+        ("find", "Find one online", "Search gallery sites for a picture or GIF.",
+         "_home_find"),
+    )
+
+    def _build_home_view(self) -> None:
+        hv = tk.Canvas(self.root, highlightthickness=0, bd=0, bg=self.root.cget("bg"))
+        self._home_view = hv
+        self._home_wall_item = hv.create_image(0, 0, anchor="nw", tags=("wall",))
+        self._home_card = None
+        self._home_card_win = None
+        hv.bind("<Configure>", lambda _e: self._layout_home())
+
+    def _show_home(self) -> None:
+        self._view_var.set("home")
+        self._apply_view()
+
+    def _home_colors(self) -> dict:
+        pal = themes.get_palettes().get(self._theme_name) or {}
+        bg = self.root.cget("bg")
+        return {"panel": pal.get("panel", "#ffffff"), "fg": pal.get("fg", "#1a1a1a"),
+                "muted": pal.get("muted_fg", "#6b6b6b"), "border": pal.get("border", "#d0d0d0"),
+                "hover": pal.get("hover", "#eef4fb"), "bg": bg,
+                "accent": themes.accent(self._theme_name)["accent"]}
+
+    def _fill_home(self) -> None:
+        """(Re)build the start page's card — on showing it, and after a
+        theme switch, so its hand-colored tiles follow the theme."""
+        hv = self._home_view
+        if self._home_card is not None:
+            self._home_card.destroy()
+        c = self._home_colors()
+        fam = themes._ui_family()
+        card = ttk.Frame(hv, padding=(36, 30, 36, 24))
+        self._home_card = card
+        if self._home_card_win is None:
+            self._home_card_win = hv.create_window(0, 0, window=card, anchor="n")
+        else:
+            hv.itemconfigure(self._home_card_win, window=card)
+
+        ttk.Label(card, text="What would you like to make?",
+                  font=(fam, 20, "bold")).pack(anchor="w")
+        ttk.Label(card, text="Start with the story or with the picture — you can switch "
+                             "between them any time with the buttons at the top.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(4, 22))
+
+        tiles = ttk.Frame(card)
+        tiles.pack(fill="x")
+        cache = self.__dict__.setdefault("_icon_cache", {})
+        for i, (icon, title, blurb, method) in enumerate(self._HOME_TILES):
+            tiles.columnconfigure(i, weight=1, uniform="tile")
+            tile = tk.Frame(tiles, bg=c["panel"], highlightthickness=1,
+                            highlightbackground=c["border"], cursor="hand2", padx=18, pady=18)
+            tile.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 12, 0))
+            img = _glyph_image(icon, c["accent"], 34)
+            parts = []
+            if img is not None:
+                photo = cache.setdefault(("home", icon, c["accent"]), ImageTk.PhotoImage(img))
+                parts.append(tk.Label(tile, image=photo, bg=c["panel"]))
+                parts[-1].pack(anchor="w", pady=(0, 14))
+            parts.append(tk.Label(tile, text=title, bg=c["panel"], fg=c["fg"],
+                                  font=(fam, 12, "bold"), anchor="w"))
+            parts[-1].pack(anchor="w")
+            parts.append(tk.Label(tile, text=blurb, bg=c["panel"], fg=c["muted"],
+                                  font=(fam, 9), wraplength=170, justify="left", anchor="w"))
+            parts[-1].pack(anchor="w", pady=(4, 0))
+
+            def _hover(on: bool, t=tile, ps=tuple(parts)) -> None:
+                bg = c["hover"] if on else c["panel"]
+                t.configure(bg=bg, highlightbackground=c["accent"] if on else c["border"])
+                for p in ps:
+                    p.configure(bg=bg)
+            for w in [tile] + parts:
+                w.bind("<Enter>", lambda _e, h=_hover: h(True), add="+")
+                w.bind("<Leave>", lambda _e, h=_hover: h(False), add="+")
+                w.bind("<Button-1>", lambda _e, m=method: getattr(self, m)())
+
+        files = [p for p in recent_store.get("files") if os.path.isfile(p)][:6]
+        projects = [p for p in recent_store.get("projects") if os.path.isfile(p)][:4]
+        if files or projects:
+            ttk.Label(card, text="RECENT", style="Muted.TLabel",
+                      font=(fam, 8, "bold")).pack(anchor="w", pady=(28, 8))
+        if files:
+            strip = ttk.Frame(card)
+            strip.pack(anchor="w")
+            slots = []
+            for i, path in enumerate(files):
+                cell = tk.Frame(strip, bg=c["bg"], cursor="hand2")
+                cell.grid(row=0, column=i, padx=(0, 12), sticky="n")
+                pic = tk.Label(cell, bg=c["panel"], width=17, height=6, bd=2, relief="flat",
+                               text="…", fg=c["muted"], cursor="hand2")
+                pic.pack()
+                name = os.path.basename(path)
+                lbl = tk.Label(cell, text=name if len(name) <= 20 else name[:18] + "…",
+                               bg=c["bg"], fg=c["fg"], font=(fam, 9), cursor="hand2")
+                lbl.pack(anchor="w", pady=(4, 0))
+                tooltip(pic, path)
+                hover_ring(pic, self._hover_color, lambda col=c["panel"]: col)
+                for w in (cell, pic, lbl):
+                    w.bind("<Button-1>", lambda _e, p=path: self._home_open_recent(p))
+                slots.append((path, pic))
+            self._home_load_thumbs(slots)
+        if projects:
+            row = ttk.Frame(card)
+            row.pack(anchor="w", pady=(12, 0))
+            ttk.Label(row, text="Projects:", style="Muted.TLabel").pack(side="left")
+            for path in projects:
+                link = tk.Label(row, text=os.path.splitext(os.path.basename(path))[0],
+                                bg=c["bg"], fg=c["accent"], cursor="hand2",
+                                font=(fam, 9, "underline"))
+                link.pack(side="left", padx=(10, 0))
+                tooltip(link, path)
+                link.bind("<Button-1>", lambda _e, p=path: (self._open_project(p),
+                                                             self._home_leave()))
+
+        foot = ttk.Frame(card)
+        foot.pack(fill="x", pady=(28, 0))
+        show_var = tk.BooleanVar(value=bool(recent_store.get_setting("show_home", True)))
+        ttk.Checkbutton(foot, text="Show this page when the app starts", variable=show_var,
+                        command=lambda: recent_store.set_setting("show_home",
+                                                                 show_var.get())).pack(
+            side="left")
+        ttk.Button(foot, text="Skip to the Editor  →", style="Small.TButton",
+                   command=lambda: (self._view_var.set("editor"), self._apply_view())).pack(
+            side="right")
+        self._layout_home()
+
+    def _home_load_thumbs(self, slots: list) -> None:
+        """Recent pictures' thumbnails, made off the Tk thread."""
+        def _work() -> None:
+            for path, pic in slots:
+                img = None
+                try:
+                    if os.path.splitext(path)[1].lower() not in (".mp4", ".webm", ".mov"):
+                        with Image.open(path) as im:
+                            im.draft("RGB", (240, 180))
+                            img = im.convert("RGB")
+                            img.thumbnail((124, 92), Image.LANCZOS)
+                except Exception:
+                    img = None
+                self.root.after(0, lambda p=pic, i=img, pa=path: _show(p, i, pa))
+
+        def _show(pic, img, path) -> None:
+            if not pic.winfo_exists():
+                return
+            if img is None:
+                pic.config(text="▶ video" if path.lower().endswith(
+                    (".mp4", ".webm", ".mov")) else "?")
+                return
+            photo = ImageTk.PhotoImage(img)
+            pic._photo = photo
+            pic.config(image=photo, text="", width=124, height=92)
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _layout_home(self) -> None:
+        hv = getattr(self, "_home_view", None)
+        if hv is None or self._home_card_win is None:
+            return
+        w, h = hv.winfo_width(), hv.winfo_height()
+        if w <= 1 or h <= 1:
+            return
+        card_w = min(980, w - 40)
+        req_h = self._home_card.winfo_reqheight()
+        top = max(20, (h - req_h) // 3)
+        hv.coords(self._home_card_win, w // 2, top)
+        hv.itemconfigure(self._home_card_win, width=card_w)
+        self._update_wall_items()
+
+    def _home_leave(self, view: str = "builder") -> None:
+        if self._view_var.get() == "home":
+            self._view_var.set(view)
+            self._apply_view()
+
+    def _home_write(self) -> None:
+        self._view_var.set("editor")
+        self._apply_view()
+
+    def _home_open(self) -> None:
+        self._open()
+
+    def _home_open_recent(self, path: str) -> None:
+        self._load_source(path)
+
+    def _home_ai(self) -> None:
+        self._view_var.set("ai")
+        self._apply_view()
+
+    def _home_find(self) -> None:
+        self._view_var.set("find")
+        self._apply_view()
+
     def _open_settings_menu(self) -> None:
         """The toolbar's ⚙ Settings: the Settings page (a view, like the
         others), or back to where you were if it's already showing."""
@@ -6026,7 +6236,7 @@ class CaptionApp:
             on = key == self._theme_name
             cell = ttk.Frame(grid, padding=6, style="Card.TFrame" if on else "TFrame")
             cell.grid(row=i // cols, column=i % cols, padx=(0, 10), pady=(0, 10), sticky="n")
-            sw = tk.Canvas(cell, width=150, height=58, highlightthickness=3 if on else 1,
+            sw = tk.Canvas(cell, width=150, height=58, highlightthickness=3 if on else 2,
                            highlightbackground=acc["accent"] if on else "#777777", bd=0,
                            cursor="hand2", bg=colors[0])
             sw.pack()
@@ -6039,6 +6249,12 @@ class CaptionApp:
             lbl.pack(pady=(4, 0))
             if themes.theme_background(key):
                 ttk.Label(cell, text="with background", style="Muted.TLabel").pack()
+            if not on:
+                for w in (sw, lbl):
+                    w.bind("<Enter>", lambda _e, c=sw, a=acc["accent"]: c.configure(
+                        highlightbackground=a, highlightthickness=2), add="+")
+                    w.bind("<Leave>", lambda _e, c=sw: c.configure(
+                        highlightbackground="#777777", highlightthickness=2), add="+")
             for w in (sw, lbl):
                 w.bind("<Button-1>", lambda _e, k=key: (self._set_theme(k),
                                                          self._show_settings_page("look")))
@@ -6598,7 +6814,7 @@ class CaptionApp:
         if not text.strip():
             return
         if action == "match" and not self._frames:
-            messagebox.showinfo("Match the picture", "Open the caption's picture first.")
+            self._toast("Match the picture", "Open the caption's picture first.")
             return
         words = self._ai_edit_targets().get(action, len(text.split()))
         settings = self._ensure_ai_ready()
@@ -9404,7 +9620,7 @@ class CaptionApp:
                 if getattr(w, "_path", None) is None:
                     continue                    # the "Nothing yet" note / Show more
                 on = w._path == path
-                w.configure(relief="solid" if on else "flat", bd=3 if on else 0)
+                w.configure(relief="solid" if on else "flat", bd=3 if on else 2)
             on = "normal" if path else "disabled"
             for b in (use_btn, del_btn):
                 b.config(state=on)
@@ -9470,9 +9686,12 @@ class CaptionApp:
                 img = _thumb(path)
                 if img is None:
                     continue
-                cell = tk.Label(grid, image=img, cursor="hand2", relief="flat", bd=0,
+                # The 2px flat border takes the background color: the hover ring.
+                cell = tk.Label(grid, image=img, cursor="hand2", relief="flat", bd=2,
                                 bg=self.root.cget("bg"), takefocus=True)
                 cell._path = path
+                hover_ring(cell, self._hover_color, lambda: self.root.cget("bg"),
+                           skip=lambda c=cell: str(c.cget("relief")) == "solid")
                 cell.bind("<Button-1>", lambda _e, p=path, c=cell: (_select(p), c.focus_set()))
                 cell.bind("<Control-Button-1>", lambda _e, p=path: _toggle_compare(p))
                 cell.bind("<Double-Button-1>", lambda _e, p=path: _use(p))
@@ -10582,7 +10801,7 @@ class CaptionApp:
         """Enter eyedropper mode: the next click on the preview samples a
         pixel color and applies it to `target` ('bg', 'fc', or 'stroke')."""
         if not self._cache:
-            messagebox.showinfo("Nothing to Sample", "Open an image, GIF, or video first.")
+            self._toast("Nothing to Sample", "Open an image, GIF, or video first.")
             return
         self._color_pick_target = target
         self._canvas.config(cursor="crosshair")
@@ -10909,6 +11128,10 @@ class CaptionApp:
         if getattr(self, "_settings_view", None) is not None:
             self._settings_view.configure(bg=self.root.cget("bg"))
             self._layout_settings()
+        if getattr(self, "_home_view", None) is not None:
+            self._home_view.configure(bg=self.root.cget("bg"))
+            if self._view_var.get() == "home":
+                self._fill_home()
         self._redraw_preview_bg()
         if self._wall is not None and self._wall.animated and self._wall_cfg["animate"]:
             self._wall_job = self.root.after(self._wall.durations[0], self._wall_tick)
@@ -10949,6 +11172,10 @@ class CaptionApp:
         if self._view_var.get() == "editor":
             photo = self._wall_photo((ed.winfo_width(), ed.winfo_height()))
             ed.itemconfigure(self._editor_wall_item, image=photo or "")
+        elif self._view_var.get() == "home" and getattr(self, "_home_view", None):
+            hv = self._home_view
+            hv.itemconfigure(self._home_wall_item, image=self._wall_photo(
+                (hv.winfo_width(), hv.winfo_height())) or "")
         elif self._view_var.get() == "settings" and getattr(self, "_settings_view", None):
             sv = self._settings_view
             sv.itemconfigure(self._settings_wall_item, image=self._wall_photo(
@@ -11003,7 +11230,7 @@ class CaptionApp:
             if view == "editor":
                 self._view_var.set("builder")
                 view = "builder"
-        elif view != "settings":            # the app reopens in a work view
+        elif view not in ("settings", "home"):   # the app reopens in a work view
             recent_store.set_setting("view", view)
         leaving = getattr(self, "_shown_view", None)
         if leaving == view:
@@ -11025,7 +11252,7 @@ class CaptionApp:
         self._update_single_frame_visibility()
         for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
                             ("ai", self._ai_view), ("find", self._find_view),
-                            ("settings", self._settings_view)):
+                            ("settings", self._settings_view), ("home", self._home_view)):
             if name != view:
                 frame.pack_forget()
         if view == "editor":
@@ -11037,6 +11264,10 @@ class CaptionApp:
         elif view == "settings":
             self._settings_view.pack(side="top", fill="both", expand=True)
             self.root.after_idle(self._layout_settings)
+        elif view == "home":
+            self._home_view.pack(side="top", fill="both", expand=True)
+            self._fill_home()
+            self.root.after_idle(self._layout_home)
         elif view == "find":
             self._find_view.pack(side="top", fill="both", expand=True)
             self.root.after_idle(self._layout_find)
@@ -11213,7 +11444,7 @@ class CaptionApp:
             return
         openable = [f for f in files if f.lower().endswith(self._OPENABLE_EXTS)]
         if not openable:
-            messagebox.showinfo("Open", "Drop an image, GIF, MP4 or .ccproj project.")
+            self._toast("Open", "Drop an image, GIF, MP4 or .ccproj project.")
             return
         self._load_source(openable[0])
 
@@ -11774,6 +12005,7 @@ class CaptionApp:
         GIF/video, replacing whatever was previously loaded. source_url is
         the Find Online post the image came from, if any — carried through
         to _da_send() as a credit line in the default description."""
+        self._home_leave("builder")      # opened from the start page (or dropped on it)
         # A previous Find Online download is about to stop being the active
         # source (or the app never loads it again) — unlike a user's own
         # file it's not reachable from anywhere else, so clean it up now
@@ -12469,6 +12701,8 @@ class CaptionApp:
         post_url, title, token = block["post_url"], block["title"], block["token"]
         btn = tk.Button(block["strip"], text="…", width=12, height=6, relief="flat", bd=2,
                         bg=self._wl_cell_bg(), cursor="hand2")
+        hover_ring(btn, self._hover_color, self._wl_cell_bg,
+                   skip=lambda b=btn: str(b.cget("relief")) == "solid")
         btn.config(command=lambda u=item["url"], b=btn: self._wl_preview(u, post_url, title, b))
         btn.bind("<Double-Button-1>", lambda _e, u=item["url"], b=btn:
                  self._wl_preview(u, post_url, title, b, use=True))
@@ -12756,12 +12990,12 @@ class CaptionApp:
                 log.info("FILE_SAVE  %s", os.path.basename(path))
                 self._record_used(path)
                 self._archive_saved_title(path)
-                msg = f"Saved:\n{path}" + self._write_story_file(path)
+                msg = path + self._write_story_file(path)
                 kind = "video" if path.lower().endswith(".mp4") else "gif"
                 over_msg = _over_site_limit_msg(os.path.getsize(path), site, kind)
                 if over_msg:
                     msg += f"\n\n⚠ {over_msg}"
-                messagebox.showinfo("Saved", msg)
+                self._toast_saved(path, msg, warn=bool(over_msg))
 
             def _on_error() -> None:
                 self._export_in_progress = False
@@ -12800,14 +13034,51 @@ class CaptionApp:
         log.info("FILE_SAVE  %s", os.path.basename(path))
         self._record_used(path)
         self._archive_saved_title(path)
-        msg = f"Saved:\n{path}"
+        msg = path
         if notes:
             msg += f"\n\nTo fit {site}'s limits: " + ", ".join(notes) + "."
         msg += self._write_story_file(path)
         over_msg = _over_site_limit_msg(os.path.getsize(path), site, "image")
         if over_msg:
             msg += f"\n\n⚠ {over_msg}"
-        messagebox.showinfo("Saved", msg)
+        self._toast_saved(path, msg, warn=bool(over_msg))
+
+    def _hover_color(self) -> str:
+        """The ring color for a picture under the mouse: the theme's
+        accent, softened toward the background."""
+        acc = themes.accent(self._theme_name)["accent"]
+        bg = self.root.cget("bg")
+        try:
+            a = [v / 257 for v in self.root.winfo_rgb(acc)]
+            b = [v / 257 for v in self.root.winfo_rgb(bg)]
+        except tk.TclError:
+            return acc
+        return "#%02x%02x%02x" % tuple(int(x + (y - x) * 0.45) for x, y in zip(a, b))
+
+    def _toast(self, title: str, text: str = "", kind: str = "info", ms: Optional[int] = None,
+               action=None) -> None:
+        """A note that slides in at the bottom-right and fades away (see
+        ui_widgets.Toast) — for news that doesn't need a click: saved,
+        or "open a picture first"."""
+        pal = themes.get_palettes().get(self._theme_name) or {}
+        colors = {"panel": pal.get("panel", "#ffffff"), "fg": pal.get("fg", "#1a1a1a"),
+                  "muted": pal.get("muted_fg", "#6b6b6b"),
+                  "border": pal.get("border", "#c8c8c8"),
+                  "accent": themes.accent(self._theme_name)["accent"]}
+        if ms is None:
+            ms = 3500 + 25 * len(text) if kind == "info" else 9000
+        Toast(self.root, title, text, colors=colors, kind=kind, ms=min(ms, 12000),
+              action=action)
+
+    def _toast_saved(self, path: str, text: str, warn: bool = False,
+                     title: str = "Saved") -> None:
+        def _show() -> None:
+            try:
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            except OSError:
+                pass
+        self._toast(("⚠ " if warn else "✓ ") + title, text, kind="warn" if warn else "info",
+                    action=("Show in folder", _show))
 
     def _default_save_name(self) -> str:
         """The file name Save suggests: the series part, else the title this
@@ -14597,6 +14868,8 @@ class CaptionApp:
     def _fill_file_menu(self) -> None:
         menu = self._file_menu
         menu.delete(0, "end")
+        menu.add_command(label="Start page", command=self._show_home)
+        menu.add_separator()
         menu.add_command(label="Open Image / GIF / MP4…", accelerator="Ctrl+O",
                          command=self._open)
         recent = tk.Menu(menu, tearoff=False)
@@ -14940,7 +15213,7 @@ class CaptionApp:
 
     def _save_project(self) -> None:
         if not self._source_path:
-            messagebox.showinfo("Save Project", "Open an image, GIF or video first.")
+            self._toast("Save Project", "Open an image, GIF or video first.")
             return
         path = filedialog.asksaveasfilename(
             title="Save Project", defaultextension=".ccproj",
@@ -14963,6 +15236,7 @@ class CaptionApp:
         recent_store.add("projects", path)
         log.info("PROJECT_SAVE  %s", os.path.basename(path))
         self._status.config(text=f"Saved project {os.path.basename(path)}")
+        self._toast_saved(path, path, title="Project saved")
 
     def _open_project(self, path: Optional[str] = None, remember: bool = True) -> None:
         if path is None:
@@ -15219,6 +15493,10 @@ class CaptionApp:
             self._offer_autosave_restore()
         except Exception:
             log.exception("AUTOSAVE_RESTORE_ERROR")
+        # Nothing restored: the start page (unless turned off).
+        if (recent_store.get_setting("show_home", True) and not self._frames
+                and not self._text_box.get("1.0", "end-1c").strip()):
+            self._show_home()
         try:
             self._show_whats_new()
         except Exception:
