@@ -374,7 +374,10 @@ models. The settings are on the left; everything you make lands in the
 **Gallery** that fills the rest of the view (kept in `generated/` with its
 prompt): click a picture to see it large with its model, LoRAs and prompt,
 double-click it, press Enter or **Use for this caption** to make it the caption
-picture and go to the Caption Builder, **Reuse prompt** to
+picture and go to the Caption Builder (GIFs play in the large preview; the arrow
+keys move through the gallery; **Search** finds pictures by prompt, genre, model
+or LoRA, and **All / Pictures / GIFs** narrows it; **◀ Hide settings** gives the
+gallery the whole window, and progress shows above it while a picture is made), **Reuse prompt** to
 start from it again, **Delete** to throw it away. A used picture gets
 **Image is AI-generated** ticked when you send it to DeviantArt and
 `Image Source: AI generated` in the description.

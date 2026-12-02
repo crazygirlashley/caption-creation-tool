@@ -263,7 +263,9 @@ _WHATS_NEW = {
              "without a graphics card up to big ones"),
             ("Gallery", "everything you make is kept with its prompt — fills the view, with a "
              "large preview and what it was made from; use it (straight to the Caption Builder), "
-             "reuse the prompt or delete it"),
+             "reuse the prompt or delete it. GIFs play in the preview; search by prompt, genre or "
+             "model, show only pictures or GIFs, move with the arrow keys, and Hide settings to "
+             "give the gallery the whole window"),
             ("Models and LoRAs", "pick a model, add LoRAs with a strength, and download "
              ".safetensors models or LoRAs by link (Hugging Face, Civitai)"),
             ("From my story", "your AI writer turns the story into the picture prompt"),
@@ -8641,6 +8643,27 @@ class CaptionApp:
                  if f.lower().endswith((".png", ".gif", ".webp", ".jpg"))]
         return sorted(files, key=os.path.getmtime, reverse=True)
 
+    @classmethod
+    def _gallery_filter(cls, files: list, query: str, kind: str = "All") -> list:
+        """Gallery files whose prompt / genre / model / LoRAs / file name hold
+        every word of `query`, and of the kind asked for (All, Pictures, GIFs)."""
+        words = query.lower().split()
+        out = []
+        for path in files:
+            is_gif = path.lower().endswith(".gif")
+            if (kind == "GIFs" and not is_gif) or (kind == "Pictures" and is_gif):
+                continue
+            if words:
+                meta = cls._gallery_meta(path)
+                hay = " ".join([os.path.basename(path), str(meta.get("prompt", "")),
+                                str(meta.get("genre", "")), str(meta.get("model", "")),
+                                " ".join(str(x[0]) for x in meta.get("loras") or [])
+                                ]).lower()
+                if not all(w in hay for w in words):
+                    continue
+            out.append(path)
+        return out
+
     @staticmethod
     def _gallery_meta(path: str) -> dict:
         try:
@@ -8743,8 +8766,18 @@ class CaptionApp:
         gen_btn.pack(side="left")
         stop_btn = ttk.Button(brow, text="Stop", state="disabled")
         stop_btn.pack(side="left", padx=(6, 0))
-        status = ttk.Label(make, text="", wraplength=380, justify="left")
-        status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        status_main = ttk.Label(make, text="", wraplength=380, justify="left")
+        status_main.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        status_labels = [status_main]
+
+        class _Status:
+            """The making/progress line — in the Make card, and repeated in
+            the gallery while the settings are hidden."""
+            @staticmethod
+            def config(**kw) -> None:
+                for lbl in status_labels:
+                    lbl.config(**kw)
+        status = _Status()
 
         # ---------------- Gallery (its own card on the right of the view)
         gal = ttk.LabelFrame(gal_parent, text="Gallery", padding=(8, 6))
@@ -8780,10 +8813,41 @@ class CaptionApp:
         def _toggle_side() -> None:
             self._ai_settings_hidden = not self._ai_settings_hidden
             _show_side_btn()
+            _show_gal_status()
             self._layout_ai()
             _save_settings()
         side_btn.config(command=_toggle_side)
         _show_side_btn()
+        find_row = ttk.Frame(gal)
+        find_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(find_row, text="🔍 Search:").pack(side="left")
+        find_var = tk.StringVar()
+        find_entry = ttk.Entry(find_row, textvariable=find_var, width=28)
+        find_entry.pack(side="left", padx=(4, 0))
+        tooltip(find_entry, "Show only pictures whose prompt, genre, model or file name\n"
+                            "has all of these words.")
+        kind_filter = tk.StringVar(value="All")
+        for k in ("All", "Pictures", "GIFs"):
+            ttk.Radiobutton(find_row, text=k, value=k, variable=kind_filter,
+                            style="View.Toolbutton", command=lambda: _refresh_gallery()
+                            ).pack(side="left", padx=(8 if k == "All" else 2, 0))
+        state["find_job"] = None
+
+        def _on_find(*_a) -> None:
+            if state["find_job"]:
+                self.root.after_cancel(state["find_job"])
+            state["find_job"] = self.root.after(250, lambda: (state.update(find_job=None),
+                                                               _refresh_gallery()))
+        find_var.trace_add("write", _on_find)
+        gal_status = ttk.Label(gal, text="", wraplength=700, justify="left")
+        status_labels.append(gal_status)
+
+        def _show_gal_status() -> None:
+            if self._ai_settings_hidden:
+                gal_status.pack(fill="x", pady=(6, 0), after=find_row)
+            else:
+                gal_status.pack_forget()
+        _show_gal_status()
         split = ttk.Frame(gal)
         split.pack(fill="both", expand=True, pady=(6, 0))
         # The selected picture, large, with what it was made from.
@@ -8934,11 +8998,16 @@ class CaptionApp:
                 if w is not more_btn:
                     w.destroy()
             more_btn.grid_forget()
-            files = self._gallery_files(self._GEN_DIR)
-            gal.config(text=f"Gallery ({len(files)})" if files else "Gallery")
+            every = self._gallery_files(self._GEN_DIR)
+            files = self._gallery_filter(every, find_var.get(), kind_filter.get())
+            if len(files) != len(every):
+                gal.config(text=f"Gallery ({len(files)} of {len(every)})")
+            else:
+                gal.config(text=f"Gallery ({len(every)})" if every else "Gallery")
             if not files:
                 ttk.Label(grid, style="Muted.TLabel", wraplength=340, justify="left",
-                          text="Nothing yet — pictures you make show up here.").grid(
+                          text="Nothing matches — clear the search or pick All."
+                          if every else "Nothing yet — pictures you make show up here.").grid(
                     row=0, column=0, sticky="w")
             for path in files[:state["show"]]:
                 img = _thumb(path)
@@ -8952,6 +9021,9 @@ class CaptionApp:
                 cell.bind("<Button-3>", lambda e, p=path: _gallery_menu(e, p))
                 cell.bind("<Delete>", lambda _e: _delete())
                 cell.bind("<Return>", lambda _e: _use())
+                for key, step in (("Left", -1), ("Right", 1), ("Up", "-row"),
+                                  ("Down", "row")):
+                    cell.bind(f"<{key}>", lambda _e, c=cell, s=step: _move(c, s))
             if len(files) > state["show"]:
                 more_btn.grid(row=0, column=0)      # marks it shown; _place_cells moves it
             _place_cells()
@@ -8959,6 +9031,30 @@ class CaptionApp:
             _select(keep if keep in files else None)
         more_btn.config(command=lambda: (state.update(show=state["show"] + 48),
                                          _refresh_gallery()))
+
+        def _move(cell, step) -> str:
+            """Arrow keys: select the neighbouring picture and keep it in view."""
+            cells = [w for w in grid.winfo_children() if getattr(w, "_path", None)]
+            if cell not in cells:
+                return "break"
+            cols = state["cols"]
+            delta = {"row": cols, "-row": -cols}.get(step, step)
+            i = cells.index(cell) + delta
+            if not 0 <= i < len(cells):
+                return "break"
+            target = cells[i]
+            _select(target._path)
+            target.focus_set()
+            self.root.update_idletasks()
+            total = max(1, grid.winfo_height())
+            top, bottom = thumbs.canvas.yview()
+            y0 = target.winfo_y() / total
+            y1 = (target.winfo_y() + target.winfo_height()) / total
+            if y0 < top:
+                thumbs.canvas.yview_moveto(y0)
+            elif y1 > bottom:
+                thumbs.canvas.yview_moveto(max(0.0, y1 - (bottom - top)))
+            return "break"
 
         def _gallery_menu(e, path: str) -> None:
             _select(path)

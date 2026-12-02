@@ -199,3 +199,31 @@ class NoPeopleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GalleryFilterTests(unittest.TestCase):
+    def test_search_words_and_kind(self):
+        import json
+        import tempfile
+        import caption_creator as cc
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, meta in (("a.png", {"prompt": "redhead in a red dress", "genre": "X-Change",
+                                          "model": "juggernaut.safetensors"}),
+                               ("b.gif", {"prompt": "blonde at the beach", "genre": "TG Virus",
+                                          "loras": [["lcm_lora", 1.0]]}),
+                               ("c.png", {})):
+                path = os.path.join(d, name)
+                Image.new("RGB", (8, 8)).save(path)
+                with open(os.path.splitext(path)[0] + ".json", "w") as f:
+                    json.dump(meta, f)
+                paths.append(path)
+            f = cc.CaptionApp._gallery_filter
+            self.assertEqual(f(paths, ""), paths)
+            self.assertEqual(f(paths, "", "GIFs"), [paths[1]])
+            self.assertEqual(f(paths, "", "Pictures"), [paths[0], paths[2]])
+            self.assertEqual(f(paths, "RED dress"), [paths[0]])
+            self.assertEqual(f(paths, "x-change juggernaut"), [paths[0]])
+            self.assertEqual(f(paths, "lcm"), [paths[1]])
+            self.assertEqual(f(paths, "beach", "Pictures"), [])
+            self.assertEqual(f(paths, "c.png"), [paths[2]])
