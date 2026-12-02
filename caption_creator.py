@@ -257,11 +257,13 @@ _WHATS_NEW = {
              "range) and TG Virus (an infection that changes your sex)"),
         ]),
         ("AI pictures", [
-            ("AI Art tab", "makes the caption's picture with Stable Diffusion on your own PC "
+            ("AI Art view", "a third view beside Editor and Caption Builder (Ctrl+1 / 2 / 3 "
+             "switch views) that makes the caption's picture with Stable Diffusion on your own PC "
              "(ComfyUI or AUTOMATIC1111 / Forge), with any model you install — presets for PCs "
              "without a graphics card up to big ones"),
-            ("Gallery", "everything you make is kept with its prompt — select, use, reuse the "
-             "prompt or delete right from the tab"),
+            ("Gallery", "everything you make is kept with its prompt — fills the view, with a "
+             "large preview and what it was made from; use it (straight to the Caption Builder), "
+             "reuse the prompt or delete it"),
             ("Models and LoRAs", "pick a model, add LoRAs with a strength, and download "
              ".safetensors models or LoRAs by link (Hugging Face, Civitai)"),
             ("From my story", "your AI writer turns the story into the picture prompt"),
@@ -3540,6 +3542,7 @@ class CaptionApp:
         self._canvas.bind("<Control-MouseWheel>", self._on_zoom_wheel)
         self._build_editor_view()  # needs the builder's caption box to exist
         self._build_builder_view()
+        self._build_ai_view()
         self._migrate_custom_backgrounds()
         self._load_wallpaper()
         self._on_format_change()  # sync all fields to the initially-selected format
@@ -3567,6 +3570,11 @@ class CaptionApp:
                 pass
         self._watchdog.stop()
         self._clear_autosave()   # closed normally: nothing to recover
+        if getattr(self, "_ai_on_hide", None):
+            try:
+                self._ai_on_hide()  # keep the AI Art settings
+            except (tk.TclError, OSError):
+                pass
         self.root.destroy()
 
     # ------------------------------------------------------------------
@@ -3589,8 +3597,10 @@ class CaptionApp:
         self._view_btns: dict = {}
         self._view_before_overlay: Optional[str] = None
         for label, value, tip in (
-                ("✍  Editor", "editor", "Write and polish the caption story"),
-                ("🖼  Caption Builder", "builder", "Put the caption on your image, style it and export")):
+                ("✍  Editor", "editor", "Write and polish the caption story  (Ctrl+1)"),
+                ("🖼  Caption Builder", "builder", "Put the caption on your image, style it and export  (Ctrl+2)"),
+                ("🎨  AI Art", "ai", "Make the caption's picture or GIF with AI on your own PC,\n"
+                                    "and browse everything you've made  (Ctrl+3)")):
             btn = tooltip(ttk.Radiobutton(bar, text=label, value=value, variable=self._view_var,
                                           style="View.Toolbutton", command=self._apply_view),
                           tip)
@@ -3797,10 +3807,8 @@ class CaptionApp:
         nb.add(img_tab, text="Image")
         self._build_image_tab(img_tab)
 
-        # Tab 6: AI Art — make pictures with local Stable Diffusion, gallery
-        self._ai_tab = ttk.Frame(nb, padding=(6, 6, 2, 6))
-        nb.add(self._ai_tab, text="AI Art")
-        self._build_ai_art_tab(self._ai_tab)
+        # (AI Art is its own view now, beside Editor and Caption Builder —
+        # see _build_ai_view.)
 
         # Traces
         # Font StringVars (_font_var/_header_font_var/_footer_font_var) are
@@ -8578,11 +8586,45 @@ class CaptionApp:
                 "server_open": bool(cfg.get("server_open", True))}
 
     def _image_gen_dialog(self) -> None:
-        """File → AI Picture / GIF…: the AI Art tab."""
-        try:
-            self._nb.select(self._ai_tab)
-        except (AttributeError, tk.TclError):
-            pass
+        """File → AI Picture / GIF…: switch to the AI Art view."""
+        self._view_var.set("ai")
+        self._apply_view()
+
+    _AI_LEFT_W = 430
+
+    def _build_ai_view(self) -> None:
+        """The AI Art view: the Make / Model & server settings card on the
+        left, the gallery card filling the rest. Cards float on a canvas
+        like the other views, so a theme background shows around them."""
+        av = tk.Canvas(self.root, highlightthickness=0, bd=0, bg=self.root.cget("bg"))
+        self._ai_view = av
+        self._ai_wall_item = av.create_image(0, 0, anchor="nw", tags=("wall",))
+        left = ttk.Frame(av, padding=(8, 8, 2, 8))
+        right = ttk.Frame(av, padding=(8, 8, 8, 8))
+        self._ai_left_win = av.create_window(0, 0, window=left, anchor="nw")
+        self._ai_right_win = av.create_window(0, 0, window=right, anchor="nw")
+        av.bind("<Configure>", lambda _e: self._layout_ai())
+        self._ai_on_show = self._ai_on_hide = None
+        self._build_ai_art_tab(left, right)
+
+    def _layout_ai(self) -> None:
+        av = getattr(self, "_ai_view", None)
+        if av is None:
+            return
+        w, h = av.winfo_width(), av.winfo_height()
+        if w <= 1 or h <= 1:
+            return
+        on = self._wall_active()
+        margin, gap = (22, 22) if on else (4, 6)
+        top = margin if on else 0
+        left_w = min(self._AI_LEFT_W, max(300, w // 2))
+        card_h = max(100, h - top - margin)
+        av.coords(self._ai_left_win, margin, top)
+        av.itemconfigure(self._ai_left_win, width=left_w, height=card_h)
+        av.coords(self._ai_right_win, margin + left_w + gap, top)
+        av.itemconfigure(self._ai_right_win, width=max(200, w - left_w - 2 * margin - gap),
+                         height=card_h)
+        self._update_wall_items()
 
     @staticmethod
     def _gallery_files(folder: str) -> list:
@@ -8601,16 +8643,17 @@ class CaptionApp:
         except (OSError, ValueError):
             return {}
 
-    def _build_ai_art_tab(self, tab: ttk.Frame) -> None:
+    def _build_ai_art_tab(self, tab: ttk.Frame, gal_parent: ttk.Frame) -> None:
         """Make pictures/GIFs with a local Stable Diffusion server
-        (image_gen), keep them in a gallery, use or delete them."""
+        (image_gen), keep them in a gallery, use or delete them. The
+        settings go in `tab` (scrolling), the gallery in `gal_parent`."""
         cfg = self._imagegen_settings()
         scroll = ScrollFrame(tab)
         scroll.pack(fill="both", expand=True)
         body = scroll.inner
         body.columnconfigure(0, weight=1)
         state = {"cancel": None, "thumbs": {}, "selected": None, "busy": False,
-                 "show": 24}
+                 "show": 48, "cols": 4, "big": None}
 
         def _ui(fn) -> None:
             self.root.after(0, lambda: fn() if tab.winfo_exists() else None)
@@ -8656,7 +8699,7 @@ class CaptionApp:
                 return dict(last, name=name) if last.get("name") == name else {"name": name}
             return None
 
-        prompt_box = tk.Text(make, width=40, height=4, wrap="word", relief="solid", bd=1,
+        prompt_box = tk.Text(make, width=40, height=7, wrap="word", relief="solid", bd=1,
                              padx=4, pady=4)
         prompt_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 2))
         prompt_box.insert("1.0", cfg["prompt"])
@@ -8694,32 +8737,47 @@ class CaptionApp:
         gen_btn.pack(side="left")
         stop_btn = ttk.Button(brow, text="Stop", state="disabled")
         stop_btn.pack(side="left", padx=(6, 0))
-        status = ttk.Label(make, text="", wraplength=360, justify="left")
+        status = ttk.Label(make, text="", wraplength=380, justify="left")
         status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        # ---------------- Gallery
-        gal = ttk.LabelFrame(body, text="Gallery", padding=(8, 6))
-        gal.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        # ---------------- Gallery (its own card on the right of the view)
+        gal = ttk.LabelFrame(gal_parent, text="Gallery", padding=(8, 6))
+        gal.pack(fill="both", expand=True)
         gtool = ttk.Frame(gal)
         gtool.pack(fill="x")
-        use_btn = ttk.Button(gtool, text="Use", style="Accent.TButton", state="disabled")
+        use_btn = ttk.Button(gtool, text="Use for this caption  →", style="Accent.TButton",
+                             state="disabled")
         use_btn.pack(side="left")
-        tooltip(use_btn, "Use the selected picture for this caption (or double-click it).")
+        tooltip(use_btn, "Use the selected picture for this caption and go to the Caption "
+                         "Builder\n(or double-click it, or press Enter).")
         reuse_btn = ttk.Button(gtool, text="Reuse prompt", style="Small.TButton",
                                state="disabled")
         reuse_btn.pack(side="left", padx=(6, 0))
+        tooltip(reuse_btn, "Put this picture's description back in the Make box.")
         del_btn = ttk.Button(gtool, text="Delete", style="Small.TButton", state="disabled")
         del_btn.pack(side="left", padx=(6, 0))
-        tooltip(ttk.Button(gtool, text="📂", width=3, style="Small.TButton",
+        tooltip(del_btn, "Delete the selected picture (or press Delete).")
+        tooltip(ttk.Button(gtool, text="📂 Folder", style="Small.TButton",
                            command=lambda: (os.makedirs(self._GEN_DIR, exist_ok=True),
                                             os.startfile(self._GEN_DIR))),
                 "Open the folder the pictures are kept in.").pack(side="right")
-        sel_lbl = ttk.Label(gal, text="", style="Muted.TLabel", wraplength=360,
+        split = ttk.Frame(gal)
+        split.pack(fill="both", expand=True, pady=(6, 0))
+        # The selected picture, large, with what it was made from.
+        detail = ttk.Frame(split, width=340)
+        detail.pack(side="right", fill="y", padx=(10, 0))
+        detail.pack_propagate(False)
+        big = tk.Label(detail, bg=self.root.cget("bg"), bd=0, cursor="hand2")
+        big.pack(fill="x")
+        big.bind("<Double-Button-1>", lambda _e: _use())
+        sel_lbl = ttk.Label(detail, text="", style="Muted.TLabel", wraplength=330,
                             justify="left")
-        sel_lbl.pack(fill="x", pady=(4, 4))
-        grid = ttk.Frame(gal)
-        grid.pack(fill="x")
-        more_btn = ttk.Button(gal, text="Show more", style="Small.TButton")
+        sel_lbl.pack(fill="x", pady=(6, 0))
+        thumbs = ScrollFrame(split)
+        thumbs.pack(side="left", fill="both", expand=True)
+        grid = thumbs.inner
+        more_btn = ttk.Button(grid, text="Show more", style="Small.TButton")
+        thumb_w, thumb_h = 136, 176
 
         def _thumb(path: str):
             key = (path, os.path.getmtime(path))
@@ -8729,7 +8787,7 @@ class CaptionApp:
                         n = getattr(im, "n_frames", 1)
                         im.seek(n // 2 if n > 1 else 0)
                         t = im.convert("RGB")
-                    t.thumbnail((108, 140))
+                    t.thumbnail((thumb_w, thumb_h))
                     if n > 1:
                         t = _wl_badge_gif(t)
                     state["thumbs"][key] = ImageTk.PhotoImage(t)
@@ -8737,11 +8795,27 @@ class CaptionApp:
                     return None
             return state["thumbs"][key]
 
+        def _show_big(path: Optional[str]) -> None:
+            state["big"] = None
+            if path:
+                try:
+                    with Image.open(path) as im:
+                        n = getattr(im, "n_frames", 1)
+                        im.seek(n // 2 if n > 1 else 0)
+                        t = im.convert("RGB")
+                    t.thumbnail((330, max(160, detail.winfo_height() - 150)))
+                    state["big"] = ImageTk.PhotoImage(t)
+                except Exception:
+                    pass
+            big.config(image=state["big"] or "", text="" if state["big"] else
+                       ("" if path else "Nothing selected"), foreground="#888",
+                       bg=self.root.cget("bg"))
+
         def _select(path: Optional[str]) -> None:
             state["selected"] = path
             for w in grid.winfo_children():
                 if getattr(w, "_path", None) is None:
-                    continue                    # the "Nothing yet" note
+                    continue                    # the "Nothing yet" note / Show more
                 on = w._path == path
                 w.configure(relief="solid" if on else "flat", bd=3 if on else 0)
             on = "normal" if path else "disabled"
@@ -8749,48 +8823,72 @@ class CaptionApp:
                 b.config(state=on)
             meta = self._gallery_meta(path) if path else {}
             reuse_btn.config(state="normal" if meta.get("prompt") else "disabled")
+            _show_big(path)
             if path:
-                bits = [os.path.basename(path)]
+                lines = [os.path.basename(path)]
+                made = " · ".join(x for x in (meta.get("made", ""), meta.get("genre", ""))
+                                  if x)
+                if made:
+                    lines.append(made)
                 if meta.get("model"):
-                    bits.append(meta["model"])
+                    lines.append("Model: " + meta["model"])
+                if meta.get("loras"):
+                    lines.append("LoRAs: " + ", ".join(f"{n} ({s:g})" for n, s in
+                                                      meta["loras"]))
                 if meta.get("prompt"):
-                    bits.append("“" + meta["prompt"][:140]
-                                + ("…" if len(meta["prompt"]) > 140 else "") + "”")
-                sel_lbl.config(text=" · ".join(bits))
+                    p = meta["prompt"]
+                    lines.append("“" + p[:600] + ("…" if len(p) > 600 else "") + "”")
+                sel_lbl.config(text="\n".join(lines))
             else:
-                sel_lbl.config(text="Click a picture to select it; double-click to use it "
-                                "(right-click for more).")
+                sel_lbl.config(text="Click a picture to see it here; double-click to use it "
+                                    "(right-click for more).")
+
+        def _place_cells() -> None:
+            """Lay the thumbnails out in as many columns as fit."""
+            cells = [w for w in grid.winfo_children() if getattr(w, "_path", None)]
+            cols = state["cols"]
+            for i, cell in enumerate(cells):
+                cell.grid(row=i // cols, column=i % cols, padx=3, pady=3)
+            if more_btn.winfo_manager():
+                more_btn.grid(row=len(cells) // cols + 1, column=0, columnspan=cols,
+                              pady=(6, 0))
+
+        def _reflow(_e=None) -> None:
+            cols = max(1, (thumbs.canvas.winfo_width() - 4) // (thumb_w + 10))
+            if cols != state["cols"]:
+                state["cols"] = cols
+                _place_cells()
+        thumbs.canvas.bind("<Configure>", _reflow, add="+")
 
         def _refresh_gallery(select: Optional[str] = None) -> None:
             for w in grid.winfo_children():
-                w.destroy()
+                if w is not more_btn:
+                    w.destroy()
+            more_btn.grid_forget()
             files = self._gallery_files(self._GEN_DIR)
             gal.config(text=f"Gallery ({len(files)})" if files else "Gallery")
             if not files:
                 ttk.Label(grid, style="Muted.TLabel", wraplength=340, justify="left",
                           text="Nothing yet — pictures you make show up here.").grid(
                     row=0, column=0, sticky="w")
-            cols = 3
-            for i, path in enumerate(files[:state["show"]]):
+            for path in files[:state["show"]]:
                 img = _thumb(path)
                 if img is None:
                     continue
                 cell = tk.Label(grid, image=img, cursor="hand2", relief="flat", bd=0,
-                                bg=self.root.cget("bg"))
+                                bg=self.root.cget("bg"), takefocus=True)
                 cell._path = path
-                cell.grid(row=i // cols, column=i % cols, padx=3, pady=3)
                 cell.bind("<Button-1>", lambda _e, p=path, c=cell: (_select(p), c.focus_set()))
                 cell.bind("<Double-Button-1>", lambda _e, p=path: _use(p))
                 cell.bind("<Button-3>", lambda e, p=path: _gallery_menu(e, p))
                 cell.bind("<Delete>", lambda _e: _delete())
                 cell.bind("<Return>", lambda _e: _use())
             if len(files) > state["show"]:
-                more_btn.pack(pady=(4, 0))
-            else:
-                more_btn.pack_forget()
+                more_btn.grid(row=0, column=0)      # marks it shown; _place_cells moves it
+            _place_cells()
             keep = select or state["selected"]
             _select(keep if keep in files else None)
-        more_btn.config(command=lambda: (state.update(show=state["show"] + 24),
+        more_btn.config(command=lambda: (state.update(show=state["show"] + 48),
                                          _refresh_gallery()))
 
         def _gallery_menu(e, path: str) -> None:
@@ -8818,6 +8916,8 @@ class CaptionApp:
             log.info("IMAGEGEN_USED  %s", path)
             status.config(text="✓ Using " + os.path.basename(path) + " for this caption.",
                           foreground="")
+            self._view_var.set("builder")
+            self._apply_view()
 
         def _delete() -> None:
             path = state["selected"]
@@ -8847,7 +8947,7 @@ class CaptionApp:
         # ---------------- Model & server
         srv_open = tk.BooleanVar(value=cfg["server_open"])
         srv_btn = ttk.Button(body, style="Small.TButton")
-        srv_btn.grid(row=2, column=0, sticky="w")
+        srv_btn.grid(row=1, column=0, sticky="w")
         srv = ttk.LabelFrame(body, text="Model & server", padding=(8, 6))
         srv.columnconfigure(1, weight=1)
 
@@ -8855,7 +8955,7 @@ class CaptionApp:
             if flip:
                 srv_open.set(not srv_open.get())
             if srv_open.get():
-                srv.grid(row=3, column=0, sticky="ew", pady=(4, 8))
+                srv.grid(row=2, column=0, sticky="ew", pady=(4, 8))
                 srv_btn.config(text="▾ Model & server")
             else:
                 srv.grid_forget()
@@ -8938,7 +9038,7 @@ class CaptionApp:
         tooltip(launch_lbl, "Double-click to choose a different start file.")
         _show_launch()
         r += 1
-        srv_status = ttk.Label(srv, style="Muted.TLabel", wraplength=340, justify="left",
+        srv_status = ttk.Label(srv, style="Muted.TLabel", wraplength=370, justify="left",
                                text="Start ComfyUI (or AUTOMATIC1111 / Forge with --api), "
                                     "then Connect.")
         srv_status.grid(row=r, column=0, columnspan=2, sticky="w", pady=(2, 0))
@@ -9020,7 +9120,7 @@ class CaptionApp:
                    command=lambda: os.path.isdir(root_var.get()) and os.startfile(
                        root_var.get())).pack(side="left", padx=(4, 0))
         r += 1
-        ttk.Label(srv, style="Muted.TLabel", wraplength=340, justify="left",
+        ttk.Label(srv, style="Muted.TLabel", wraplength=370, justify="left",
                   text="Where your server keeps models (e.g. ComfyUI\\models). Downloads go "
                        "into its checkpoints / loras folders; Connect again to see them."
                   ).grid(row=r, column=0, columnspan=2, sticky="w")
@@ -9051,7 +9151,7 @@ class CaptionApp:
         ttk.Combobox(srv, textvariable=preset_var, values=list(preset_labels.values()),
                      state="readonly", width=30).grid(row=r, column=1, sticky="w", pady=(8, 0))
         r += 1
-        preset_note = ttk.Label(srv, style="Muted.TLabel", wraplength=340, justify="left")
+        preset_note = ttk.Label(srv, style="Muted.TLabel", wraplength=370, justify="left")
         preset_note.grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
         qrow = ttk.Frame(srv)
@@ -9118,7 +9218,7 @@ class CaptionApp:
         ttk.Checkbutton(srv, text="Allow explicit content (porn)", variable=explicit_var).grid(
             row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
         r += 1
-        ttk.Label(srv, style="Muted.TLabel", wraplength=340, justify="left", text=(
+        ttk.Label(srv, style="Muted.TLabel", wraplength=370, justify="left", text=(
             "Adults only: \"adult\" is added to every prompt and minors to everything left "
             "out; prompts that mention anyone under 18 or name a celebrity are refused; and "
             "every result is checked by the picture model before it's kept. Off: explicit "
@@ -9384,7 +9484,7 @@ class CaptionApp:
                     secs = int(time.time() - started)
                     if saved:
                         status.config(text=f"✓ Made {len(saved)} in {secs // 60}:{secs % 60:02d}"
-                                           f" — in the gallery below{note}.", foreground="")
+                                           f" — in the gallery{note}.", foreground="")
                         _refresh_gallery(select=saved[0])
                     else:
                         status.config(text="⚠ Nothing kept" + note + ". Try again.",
@@ -9397,9 +9497,10 @@ class CaptionApp:
                         lambda _e: (gen_btn.instate(["!disabled"]) and _generate(), "break")[1])
         tooltip(gen_btn, "Make the picture(s) — or press Ctrl+Enter in the description.")
 
-        # Keep the settings when the app closes or the tab is left.
-        tab.bind("<Unmap>", lambda _e: _save_settings(), add="+")
-        tab.bind("<Map>", lambda _e: (_sync_genre_from_writer(), _refresh_gallery()), add="+")
+        # Keep the settings when the view is left (and when the app closes);
+        # coming back picks up Write with AI's genre and any new pictures.
+        self._ai_on_hide = _save_settings
+        self._ai_on_show = lambda: (_sync_genre_from_writer(), _refresh_gallery())
         _on_backend()
         _toggle_srv(flip=False)
         _refresh_gallery()
@@ -10141,6 +10242,9 @@ class CaptionApp:
         if getattr(self, "_builder_view", None) is not None:
             self._builder_view.configure(bg=self.root.cget("bg"))
             self._layout_builder()
+        if getattr(self, "_ai_view", None) is not None:
+            self._ai_view.configure(bg=self.root.cget("bg"))
+            self._layout_ai()
         self._redraw_preview_bg()
         if self._wall is not None and self._wall.animated and self._wall_cfg["animate"]:
             self._wall_job = self.root.after(self._wall.durations[0], self._wall_tick)
@@ -10177,9 +10281,13 @@ class CaptionApp:
         backdrop color) so the image being captioned isn't competing with
         a pattern — the background shows around the panels instead."""
         ed = self._editor_view
+        av = getattr(self, "_ai_view", None)
         if self._view_var.get() == "editor":
             photo = self._wall_photo((ed.winfo_width(), ed.winfo_height()))
             ed.itemconfigure(self._editor_wall_item, image=photo or "")
+        elif self._view_var.get() == "ai" and av is not None:
+            av.itemconfigure(self._ai_wall_item, image=self._wall_photo(
+                (av.winfo_width(), av.winfo_height())) or "")
         else:
             bv = getattr(self, "_builder_view", None)
             if bv is not None:
@@ -10225,16 +10333,39 @@ class CaptionApp:
                 view = "builder"
         else:
             recent_store.set_setting("view", view)
+        leaving = getattr(self, "_shown_view", None)
+        if leaving == view:
+            return
+        if leaving == "editor":
+            # Copy what was typed in the Editor into the caption now — the
+            # usual sync waits for a pause in typing.
+            if getattr(self, "_editor_sync_job", None):
+                self.root.after_cancel(self._editor_sync_job)
+                self._editor_sync_job = None
+            text = self._editor_box.get("1.0", "end-1c")
+            if text != self._text_box.get("1.0", "end-1c"):
+                self._text_box.delete("1.0", "end")
+                self._text_box.insert("1.0", text)
+                self._on_text_keyrelease()
+        elif leaving == "ai" and self._ai_on_hide:
+            self._ai_on_hide()
+        self._shown_view = view
+        for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
+                            ("ai", self._ai_view)):
+            if name != view:
+                frame.pack_forget()
         if view == "editor":
-            self._builder_view.pack_forget()
             self._sync_caption_to_editor()
             self._editor_view.pack(side="top", fill="both", expand=True)
             self._editor_box.focus_set()
             self._update_editor_preview()
             self.root.after_idle(self._layout_editor)
+        elif view == "ai":
+            self._ai_view.pack(side="top", fill="both", expand=True)
+            self.root.after_idle(self._layout_ai)
+            if self._ai_on_show:
+                self._ai_on_show()
         else:
-            self._sync_editor_to_caption()
-            self._editor_view.pack_forget()
             self._builder_view.pack(side="top", fill="both", expand=True)
             self.root.after_idle(self._layout_builder)
             self.root.after(50, self._redraw_preview_bg)  # once it's laid out
@@ -10441,6 +10572,17 @@ class CaptionApp:
         for key, action in bindings:
             self.root.bind_all(key, lambda _e, a=action: a())
             self.root.bind_class("Text", key, lambda _e, a=action: (a(), "break")[1])
+        # Ctrl+1 / 2 / 3: Editor, Caption Builder, AI Art.
+        for n, view in (("1", "editor"), ("2", "builder"), ("3", "ai")):
+            self.root.bind_all(f"<Control-Key-{n}>",
+                               lambda _e, v=view: self._switch_view(v))
+
+    def _switch_view(self, view: str) -> None:
+        btn = getattr(self, "_view_btns", {}).get(view)
+        if btn is None or not btn.winfo_ismapped():
+            return                      # e.g. the Editor in the Text Boxes format
+        self._view_var.set(view)
+        self._apply_view()
 
     def _on_dynamic_width_toggle(self) -> None:
         self._width_spin.config(state="disabled" if self._dynamic_width_var.get() else "normal")
