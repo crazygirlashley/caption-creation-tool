@@ -195,3 +195,98 @@ class ScrollFrame(ttk.Frame):
 
     def to_top(self) -> None:
         self.canvas.yview_moveto(0)
+
+
+class AnimatedPreview(tk.Label):
+    """A large preview of a picture file that plays GIFs (and animated
+    WebP). show(path) decodes off the main thread, at most ~150 frames,
+    scaled to fit `box`; playback pauses while the label is hidden, the
+    window is minimized or another app is in front. Files PIL can't open
+    (an MP4) show `fallback` text instead."""
+
+    MAX_FRAMES = 150
+
+    def __init__(self, master, **kw) -> None:
+        kw.setdefault("bd", 0)
+        super().__init__(master, **kw)
+        self._frames: list = []
+        self._i = 0
+        self._job: Optional[str] = None
+        self._token: object = None
+
+    def stop(self) -> None:
+        if self._job:
+            self.after_cancel(self._job)
+        self._job = None
+
+    def clear(self, text: str = "") -> None:
+        self.stop()
+        self._token = None
+        self._frames = []
+        self.config(image="", text=text)
+
+    def show(self, path: Optional[str], box: tuple, empty_text: str = "",
+             fallback: str = "No preview for this file", on_ready=None) -> None:
+        self.clear("" if path else empty_text)
+        if not path:
+            return
+        token = self._token = object()
+
+        def _decode() -> None:
+            from PIL import Image
+            frames = []
+            try:
+                with Image.open(path) as im:
+                    n = getattr(im, "n_frames", 1)
+                    step = max(1, -(-n // self.MAX_FRAMES))
+                    for i in range(0, n, step):
+                        im.seek(i)
+                        f = im.convert("RGB")
+                        f.thumbnail(box)
+                        dur = int(im.info.get("duration", 100) or 100)
+                        frames.append((f, max(20, dur) * step))
+            except Exception:
+                frames = frames[:1]
+            try:
+                self.after(0, lambda: self._ready(token, frames, fallback, on_ready))
+            except (RuntimeError, tk.TclError):
+                pass                    # window closed meanwhile
+        import threading
+        threading.Thread(target=_decode, daemon=True).start()
+
+    def _ready(self, token, frames, fallback, on_ready) -> None:
+        if token is not self._token or not self.winfo_exists():
+            return
+        from PIL import ImageTk
+        if not frames:
+            self.config(image="", text=fallback)
+        else:
+            self._frames = [(ImageTk.PhotoImage(f), d) for f, d in frames]
+            self._i = 0
+            self.config(image=self._frames[0][0], text="")
+            if len(self._frames) > 1:
+                self._job = self.after(self._frames[0][1], self._tick)
+        if on_ready:
+            on_ready(bool(frames))
+
+    def restart(self) -> None:
+        """Resume playing (after the view was hidden)."""
+        if len(self._frames) > 1 and not self._job:
+            self._job = self.after(self._frames[self._i][1], self._tick)
+
+    def _tick(self) -> None:
+        self._job = None
+        if len(self._frames) < 2 or not self.winfo_exists() or not self.winfo_ismapped():
+            return
+        try:
+            top = self.winfo_toplevel()
+            hidden = top.state() == "iconic" or self.focus_displayof() is None
+        except (tk.TclError, KeyError):
+            hidden = False
+        if hidden:
+            self._job = self.after(500, self._tick)
+            return
+        self._i = (self._i + 1) % len(self._frames)
+        photo, dur = self._frames[self._i]
+        self.config(image=photo)
+        self._job = self.after(dur, self._tick)

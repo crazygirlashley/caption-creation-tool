@@ -48,7 +48,7 @@ import title_archive
 import used_media
 import spellcheck
 import wallpaper
-from ui_widgets import Placeholder, ScrollFrame, ToggleSwitch, tooltip
+from ui_widgets import AnimatedPreview, Placeholder, ScrollFrame, ToggleSwitch, tooltip
 import themes
 import web_lookup
 from app_paths import BASE_DIR, RESOURCE_DIR
@@ -243,6 +243,19 @@ def _title_matches_text(matches: list, limit: int = 5) -> str:
 # Release notes for the "What's new" window: version -> [(section, [(name, text)])].
 _WHATS_NEW = {
     "1.3.0": [
+        ("Find Online", [
+            ("A view of its own", "Find Online is now a view beside Editor, Caption Builder and "
+             "AI Art (Ctrl+4) instead of a separate window, and your results stay there when "
+             "you switch away and back"),
+            ("Large preview", "click a result to see it large (GIFs play) with its post; Use "
+             "this picture — or double-click a result — takes it to the Caption Builder"),
+            ("All images in place", "a post's other pictures open right in the results instead "
+             "of a separate window, and results wrap to the window's width"),
+        ]),
+        ("Look and feel", [
+            ("Text boxes", "caption, header, footer and AI boxes use the app's font instead of a "
+             "typewriter font"),
+        ]),
         ("Themes", [
             ("Backgrounds belong to themes", "Settings → Background is gone: each theme brings "
              "its own background, and you change it (picture, fill or repeat, size, fade, "
@@ -257,7 +270,7 @@ _WHATS_NEW = {
              "range) and TG Virus (an infection that changes your sex)"),
         ]),
         ("AI pictures", [
-            ("AI Art view", "a third view beside Editor and Caption Builder (Ctrl+1 / 2 / 3 "
+            ("AI Art view", "a view beside Editor and Caption Builder (Ctrl+1 / 2 / 3 / 4 "
              "switch views) that makes the caption's picture with Stable Diffusion on your own PC "
              "(ComfyUI or AUTOMATIC1111 / Forge), with any model you install — presets for PCs "
              "without a graphics card up to big ones"),
@@ -3526,6 +3539,9 @@ class CaptionApp:
         self._cache_complete: bool = True
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Text boxes use the UI font (TkTextFont follows the theme's font);
+        # Tk's own default for Text is a typewriter font.
+        self.root.option_add("*Text.font", "TkTextFont")
         self._build_ui()
         # Framing by hand: drag the picture, Ctrl+scroll to zoom. Bound to
         # the image item, so the eyedropper's own canvas binding is untouched.
@@ -3545,6 +3561,7 @@ class CaptionApp:
         self._build_editor_view()  # needs the builder's caption box to exist
         self._build_builder_view()
         self._build_ai_view()
+        self._build_find_view()
         self._migrate_custom_backgrounds()
         self._load_wallpaper()
         self._on_format_change()  # sync all fields to the initially-selected format
@@ -3572,6 +3589,8 @@ class CaptionApp:
                 pass
         self._watchdog.stop()
         self._clear_autosave()   # closed normally: nothing to recover
+        if getattr(self, "_wl_prev", None):
+            self._wl_drop_preview_file()
         if getattr(self, "_ai_on_hide", None):
             try:
                 self._ai_on_hide()  # keep the AI Art settings
@@ -3602,7 +3621,9 @@ class CaptionApp:
                 ("✍  Editor", "editor", "Write and polish the caption story  (Ctrl+1)"),
                 ("🖼  Caption Builder", "builder", "Put the caption on your image, style it and export  (Ctrl+2)"),
                 ("🎨  AI Art", "ai", "Make the caption's picture or GIF with AI on your own PC,\n"
-                                    "and browse everything you've made  (Ctrl+3)")):
+                                    "and browse everything you've made  (Ctrl+3)"),
+                ("🔎  Find Online", "find", "Search the web for a picture or GIF to caption\n"
+                 "(gallery sites, Wikimedia Commons and, with Mature on, adult sites)  (Ctrl+4)")):
             btn = tooltip(ttk.Radiobutton(bar, text=label, value=value, variable=self._view_var,
                                           style="View.Toolbutton", command=self._apply_view),
                           tip)
@@ -3611,10 +3632,6 @@ class CaptionApp:
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6, pady=4)
         tooltip(ttk.Button(bar, text="📂  Open…", command=self._open),
                 "Open an image, GIF or MP4  (Ctrl+O)\nTip: you can also drag files onto the window"
-                ).pack(side="left", padx=4)
-        tooltip(ttk.Button(bar, text="🔎  Find Online…", command=self._web_lookup),
-                "Search the web for a picture or GIF to caption\n"
-                "(gallery sites, Wikimedia Commons and, with Mature on, adult sites)"
                 ).pack(side="left", padx=4)
         tooltip(ttk.Button(bar, text="💾  Save…", style="Accent.TButton", command=self._save),
                 "Export the captioned image, GIF or MP4  (Ctrl+S)").pack(side="left", padx=4)
@@ -7130,6 +7147,12 @@ class CaptionApp:
         self._canvas.configure(bg=themes.accent(name)["canvas"])
         if getattr(self, "_ai_recolor", None):
             self._ai_recolor()
+        if getattr(self, "_wl_big", None) is not None:
+            self._wl_big.configure(bg=colors["bg"])
+            self._wl_results_scroll._match_bg()
+            for btn in self._wl_image_buttons:
+                if btn.winfo_exists() and btn is not self._wl_sel_btn:
+                    btn.configure(bg=colors["bg"])
         if getattr(self, "_editor_view", None) is not None:
             self._load_wallpaper()  # re-dim toward the new theme's background
 
@@ -8732,8 +8755,10 @@ class CaptionApp:
                              padx=4, pady=4)
         prompt_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 2))
         prompt_box.insert("1.0", cfg["prompt"])
-        Placeholder(prompt_box, "Describe the picture — e.g. photo, curvy redhead woman in a "
-                                "black cocktail dress, city bar at night, soft light")
+        prompt_hint = Placeholder(prompt_box, "Describe the picture — e.g. photo, curvy "
+                                              "redhead woman in a black cocktail dress, city "
+                                              "bar at night, soft light")
+        prompt_hint.label.config(wraplength=360)
         prow = ttk.Frame(make)
         prow.grid(row=2, column=0, columnspan=2, sticky="ew")
         story_btn = ttk.Button(prow, text="✨ From my story", style="Small.TButton")
@@ -8851,13 +8876,14 @@ class CaptionApp:
         split = ttk.Frame(gal)
         split.pack(fill="both", expand=True, pady=(6, 0))
         # The selected picture, large, with what it was made from.
-        detail = ttk.Frame(split, width=340)
+        detail = ttk.Frame(split, width=290)
         detail.pack(side="right", fill="y", padx=(10, 0))
         detail.pack_propagate(False)
-        big = tk.Label(detail, bg=self.root.cget("bg"), bd=0, cursor="hand2")
+        big = AnimatedPreview(detail, bg=self.root.cget("bg"), cursor="hand2",
+                              foreground="#888")
         big.pack(fill="x")
         big.bind("<Double-Button-1>", lambda _e: _use())
-        sel_lbl = ttk.Label(detail, text="", style="Muted.TLabel", wraplength=330,
+        sel_lbl = ttk.Label(detail, text="", style="Muted.TLabel", wraplength=284,
                             justify="left")
         sel_lbl.pack(fill="x", pady=(6, 0))
         thumbs = ScrollFrame(split)
@@ -8883,66 +8909,12 @@ class CaptionApp:
             return state["thumbs"][key]
 
         def _stop_anim() -> None:
-            if state.get("anim_job"):
-                self.root.after_cancel(state["anim_job"])
-            state["anim_job"] = None
-
-        def _anim_tick() -> None:
-            """Play a GIF in the large preview (paused while the view is
-            hidden, the window minimized or another app is in front)."""
-            state["anim_job"] = None
-            frames = state.get("big_frames") or []
-            if len(frames) < 2 or not big.winfo_exists() or not big.winfo_ismapped():
-                return                       # view left: showing it again restarts
-            try:
-                hidden = self.root.state() == "iconic" or self.root.focus_displayof() is None
-            except (tk.TclError, KeyError):
-                hidden = False
-            if hidden:
-                state["anim_job"] = self.root.after(500, _anim_tick)
-                return
-            state["anim_i"] = (state.get("anim_i", 0) + 1) % len(frames)
-            photo, dur = frames[state["anim_i"]]
-            big.config(image=photo)
-            state["anim_job"] = self.root.after(dur, _anim_tick)
+            big.stop()
 
         def _show_big(path: Optional[str]) -> None:
-            _stop_anim()
-            state["big"], state["big_frames"], state["anim_i"] = None, [], 0
-            token = state["big_token"] = object()
-            box = (330, max(160, detail.winfo_height() - 150))
-            big.config(image="", text="" if path else "Nothing selected", foreground="#888",
-                       bg=self.root.cget("bg"))
-            if not path:
-                return
-
-            def _decode() -> None:
-                # Off the main thread: a long GIF takes a moment to decode.
-                frames = []
-                try:
-                    with Image.open(path) as im:
-                        n = getattr(im, "n_frames", 1)
-                        step = max(1, -(-n // 150))      # at most ~150 frames
-                        for i in range(0, n, step):
-                            im.seek(i)
-                            f = im.convert("RGB")
-                            f.thumbnail(box)
-                            dur = int(im.info.get("duration", 100) or 100)
-                            frames.append((f, max(20, dur) * step))
-                except Exception:
-                    frames = frames[:1]
-
-                def _done() -> None:
-                    if state.get("big_token") is not token or not frames:
-                        return
-                    state["big_frames"] = [(ImageTk.PhotoImage(f), d) for f, d in frames]
-                    state["big"] = state["big_frames"][0][0]
-                    big.config(image=state["big"], text="")
-                    if len(state["big_frames"]) > 1:
-                        state["anim_job"] = self.root.after(state["big_frames"][0][1],
-                                                            _anim_tick)
-                _ui(_done)
-            threading.Thread(target=_decode, daemon=True).start()
+            big.config(bg=self.root.cget("bg"))
+            big.show(path, (284, max(160, detail.winfo_height() - 150)),
+                     empty_text="Nothing selected")
 
         def _select(path: Optional[str]) -> None:
             state["selected"] = path
@@ -8980,6 +8952,9 @@ class CaptionApp:
             """Lay the thumbnails out in as many columns as fit."""
             cells = [w for w in grid.winfo_children() if getattr(w, "_path", None)]
             cols = state["cols"]
+            for c in range(max(cols, 12)):
+                grid.columnconfigure(c, minsize=thumb_w + 6 if c < cols else 0,
+                                     uniform="cell" if c < cols else "")
             for i, cell in enumerate(cells):
                 cell.grid(row=i // cols, column=i % cols, padx=3, pady=3)
             if more_btn.winfo_manager():
@@ -8987,7 +8962,7 @@ class CaptionApp:
                               pady=(6, 0))
 
         def _reflow(_e=None) -> None:
-            cols = max(1, (thumbs.canvas.winfo_width() - 4) // (thumb_w + 10))
+            cols = max(1, (thumbs.canvas.winfo_width() - 4) // (thumb_w + 8))
             if cols != state["cols"]:
                 state["cols"] = cols
                 _place_cells()
@@ -9113,7 +9088,7 @@ class CaptionApp:
         srv_open = tk.BooleanVar(value=cfg["server_open"])
         srv_btn = ttk.Button(body, style="Small.TButton")
         srv_btn.grid(row=1, column=0, sticky="w")
-        srv = ttk.LabelFrame(body, text="Model & server", padding=(8, 6))
+        srv = ttk.LabelFrame(body, text="", padding=(8, 6))
         srv.columnconfigure(1, weight=1)
 
         def _toggle_srv(flip: bool = True) -> None:
@@ -9671,6 +9646,7 @@ class CaptionApp:
             """A theme switch: classic tk widgets don't follow ttk styles."""
             c = themes.classic_colors(self._theme_name)
             prompt_box.configure(bg=c["input_bg"], fg=c["fg"], insertbackground=c["fg"])
+            prompt_hint.update()
             lora_list.configure(bg=c["input_bg"], fg=c["fg"])
             for sf in (scroll, thumbs):
                 sf._match_bg()
@@ -10423,6 +10399,9 @@ class CaptionApp:
         if getattr(self, "_ai_view", None) is not None:
             self._ai_view.configure(bg=self.root.cget("bg"))
             self._layout_ai()
+        if getattr(self, "_find_view", None) is not None:
+            self._find_view.configure(bg=self.root.cget("bg"))
+            self._layout_find()
         self._redraw_preview_bg()
         if self._wall is not None and self._wall.animated and self._wall_cfg["animate"]:
             self._wall_job = self.root.after(self._wall.durations[0], self._wall_tick)
@@ -10463,6 +10442,10 @@ class CaptionApp:
         if self._view_var.get() == "editor":
             photo = self._wall_photo((ed.winfo_width(), ed.winfo_height()))
             ed.itemconfigure(self._editor_wall_item, image=photo or "")
+        elif self._view_var.get() == "find" and getattr(self, "_find_view", None):
+            fv = self._find_view
+            fv.itemconfigure(self._find_wall_item, image=self._wall_photo(
+                (fv.winfo_width(), fv.winfo_height())) or "")
         elif self._view_var.get() == "ai" and av is not None:
             av.itemconfigure(self._ai_wall_item, image=self._wall_photo(
                 (av.winfo_width(), av.winfo_height())) or "")
@@ -10514,12 +10497,12 @@ class CaptionApp:
         leaving = getattr(self, "_shown_view", None)
         if leaving == view:
             return
-        if leaving == "editor":
-            # Copy what was typed in the Editor into the caption now — the
-            # usual sync waits for a pause in typing.
-            if getattr(self, "_editor_sync_job", None):
-                self.root.after_cancel(self._editor_sync_job)
-                self._editor_sync_job = None
+        if leaving == "editor" and getattr(self, "_editor_sync_job", None):
+            # Typing still waiting for its sync (it waits for a pause): copy
+            # it into the caption now. (Only then — text put in the caption
+            # another way mustn't be overwritten by the Editor's old copy.)
+            self.root.after_cancel(self._editor_sync_job)
+            self._editor_sync_job = None
             text = self._editor_box.get("1.0", "end-1c")
             if text != self._text_box.get("1.0", "end-1c"):
                 self._text_box.delete("1.0", "end")
@@ -10529,7 +10512,7 @@ class CaptionApp:
             self._ai_on_hide()
         self._shown_view = view
         for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
-                            ("ai", self._ai_view)):
+                            ("ai", self._ai_view), ("find", self._find_view)):
             if name != view:
                 frame.pack_forget()
         if view == "editor":
@@ -10538,6 +10521,10 @@ class CaptionApp:
             self._editor_box.focus_set()
             self._update_editor_preview()
             self.root.after_idle(self._layout_editor)
+        elif view == "find":
+            self._find_view.pack(side="top", fill="both", expand=True)
+            self.root.after_idle(self._layout_find)
+            self._wl_on_show()
         elif view == "ai":
             self._ai_view.pack(side="top", fill="both", expand=True)
             self.root.after_idle(self._layout_ai)
@@ -10750,8 +10737,8 @@ class CaptionApp:
         for key, action in bindings:
             self.root.bind_all(key, lambda _e, a=action: a())
             self.root.bind_class("Text", key, lambda _e, a=action: (a(), "break")[1])
-        # Ctrl+1 / 2 / 3: Editor, Caption Builder, AI Art.
-        for n, view in (("1", "editor"), ("2", "builder"), ("3", "ai")):
+        # Ctrl+1 / 2 / 3 / 4: Editor, Caption Builder, AI Art, Find Online.
+        for n, view in (("1", "editor"), ("2", "builder"), ("3", "ai"), ("4", "find")):
             self.root.bind_all(f"<Control-Key-{n}>",
                                lambda _e, v=view: self._switch_view(v))
 
@@ -11363,72 +11350,111 @@ class CaptionApp:
     # ------------------------------------------------------------------
 
     def _web_lookup(self) -> None:
-        if hasattr(self, "_wl_win") and self._wl_win and self._wl_win.winfo_exists():
-            self._wl_win.lift()
-            return
+        """Toolbar / Editor "Find online": switch to the Find Online view."""
+        self._view_var.set("find")
+        self._apply_view()
 
-        win = tk.Toplevel(self.root)
-        win.title("Find Online — Barnorama, AcidCow, Wikimedia Commons (Mature: sex.com, "
-                  "redgifs, pornpics, xgroovy, porngifs)")
-        if not hasattr(self, "_wl_single_var"):
-            self._wl_single_var = tk.BooleanVar(value=True)
-            self._wl_notext_var = tk.BooleanVar(
-                value=bool(recent_store.get_setting("wl_no_text", True)))
-            self._wl_hide_used_var = tk.BooleanVar(
-                value=bool(recent_store.get_setting("wl_hide_used", True)))
-        # Load the face and text detectors now (~1s) rather than on the first preview.
+    def _build_find_view(self) -> None:
+        """Find Online as a view: one card on a canvas (a theme background
+        shows around it) with the search controls on top, results on the
+        left and a large preview of the picked result on the right."""
+        fv = tk.Canvas(self.root, highlightthickness=0, bd=0, bg=self.root.cget("bg"))
+        self._find_view = fv
+        self._find_wall_item = fv.create_image(0, 0, anchor="nw", tags=("wall",))
+        card = ttk.Frame(fv, padding=(8, 4, 8, 4))
+        self._find_card_win = fv.create_window(0, 0, window=card, anchor="nw")
+        fv.bind("<Configure>", lambda _e: self._layout_find())
+        self._wl_build(card)
+
+    def _layout_find(self) -> None:
+        fv = getattr(self, "_find_view", None)
+        if fv is None:
+            return
+        w, h = fv.winfo_width(), fv.winfo_height()
+        if w <= 1 or h <= 1:
+            return
+        on = self._wall_active()
+        margin = 22 if on else 4
+        top = margin if on else 0
+        fv.coords(self._find_card_win, margin, top)
+        fv.itemconfigure(self._find_card_win, width=max(300, w - 2 * margin),
+                         height=max(100, h - top - margin))
+        self._update_wall_items()
+
+    def _wl_on_show(self) -> None:
+        """Coming to the view: start from the story's keywords the first
+        time (or while nothing has been searched); keep earlier results."""
+        self._wl_big.restart()
+        if not self._wl_query_var.get().strip():
+            q = web_lookup.extract_keywords(self._get_caption_text())
+            if q:
+                self._wl_query_var.set(q)
+        if not getattr(self, "_wl_blocks", None) and self._wl_query_var.get().strip() \
+                and self._wl_search_token is None:
+            self._wl_run_search(1)
+
+    def _wl_build(self, win: ttk.Frame) -> None:
+        self._wl_single_var = tk.BooleanVar(value=True)
+        self._wl_notext_var = tk.BooleanVar(
+            value=bool(recent_store.get_setting("wl_no_text", True)))
+        self._wl_hide_used_var = tk.BooleanVar(
+            value=bool(recent_store.get_setting("wl_hide_used", True)))
+        self._wl_gif_var = tk.BooleanVar(
+            value=bool(recent_store.get_setting("wl_gifs_only", False)))
+        self._wl_mature_var = tk.BooleanVar(
+            value=bool(recent_store.get_setting("wl_mature", True)))
+        # Load the face and text detectors in the background (~1s) rather
+        # than on the first preview.
         _WL_PREVIEW_POOL.submit(web_lookup.count_faces, Image.new("RGB", (64, 64)))
         _WL_PREVIEW_POOL.submit(web_lookup.has_text, Image.new("RGB", (64, 64)))
-        win.geometry("860x620")
         self._wl_win = win
         self._wl_page = 1
         self._wl_thumbs: list = []  # keeps PhotoImage refs alive
         self._wl_image_buttons: list = []
         self._wl_search_token: object = None
+        self._wl_blocks: list = []
+        self._wl_prev: Optional[dict] = None
+        self._wl_sel_btn = None
+        self._wl_width = 0
 
-        def _on_close():
-            self._wl_win = None
-            win.destroy()
-        win.protocol("WM_DELETE_WINDOW", _on_close)
-
-        search_row = ttk.Frame(win, padding=8)
+        search_row = ttk.Frame(win, padding=(0, 4))
         search_row.pack(side="top", fill="x")
-        full_caption = self._get_caption_text()
-        default_query = web_lookup.extract_keywords(full_caption)
-        query_var = tk.StringVar(value=default_query)
+        ttk.Label(search_row, text="🔎", style="Heading.TLabel").pack(side="left", padx=(0, 6))
+        query_var = tk.StringVar()
         # Editable dropdown of recent searches (newest first).
         entry = ttk.Combobox(search_row, textvariable=query_var,
-                             values=recent_store.get("searches"))
+                             values=recent_store.get("searches"),
+                             postcommand=lambda: entry.config(
+                                 values=recent_store.get("searches")))
         entry.bind("<<ComboboxSelected>>", lambda _e: self._wl_run_search(1))
         entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        search_btn = ttk.Button(search_row, text="Search")
+        search_btn = ttk.Button(search_row, text="Search", style="Accent.TButton")
         search_btn.pack(side="left")
-        ttk.Checkbutton(search_row, text="Single person only", variable=self._wl_single_var,
-                        command=self._wl_apply_filter_all).pack(side="left", padx=(10, 0))
+        self._wl_query_var = query_var
+
+        opts_row = ttk.Frame(win, padding=(0, 2))
+        opts_row.pack(side="top", fill="x")
+        ttk.Checkbutton(opts_row, text="Single person only", variable=self._wl_single_var,
+                        command=self._wl_apply_filter_all).pack(side="left")
 
         def _notext_changed() -> None:
             recent_store.set_setting("wl_no_text", self._wl_notext_var.get())
             self._wl_apply_filter_all()
-        tooltip(ttk.Checkbutton(search_row, text="No text", variable=self._wl_notext_var,
+        tooltip(ttk.Checkbutton(opts_row, text="No text", variable=self._wl_notext_var,
                                 command=_notext_changed),
                 "Hide pictures that already have text on them — captions, meme text,\n"
                 "big watermarks — so you get a clean base for your own caption.\n"
-                "A small corner watermark is allowed.").pack(side="left", padx=(10, 0))
+                "A small corner watermark is allowed.").pack(side="left", padx=(12, 0))
 
         def _hide_used_changed() -> None:
             recent_store.set_setting("wl_hide_used", self._wl_hide_used_var.get())
             self._wl_apply_filter_all()
-        tooltip(ttk.Checkbutton(search_row, text="Hide used", variable=self._wl_hide_used_var,
+        tooltip(ttk.Checkbutton(opts_row, text="Hide used", variable=self._wl_hide_used_var,
                                 command=_hide_used_changed),
                 "Hide pictures and GIFs you've already used in a saved or exported\n"
                 "caption — matched by link, and by the picture itself, so a copy on\n"
                 "another site is caught too. Off: they show with a red USED tag.").pack(
-            side="left", padx=(10, 0))
-        if not hasattr(self, "_wl_gif_var"):
-            self._wl_gif_var = tk.BooleanVar(
-                value=bool(recent_store.get_setting("wl_gifs_only", False)))
-            self._wl_mature_var = tk.BooleanVar(
-                value=bool(recent_store.get_setting("wl_mature", True)))
+            side="left", padx=(12, 0))
 
         def _filters_changed() -> None:
             recent_store.set_setting("wl_gifs_only", self._wl_gif_var.get())
@@ -11436,19 +11462,27 @@ class CaptionApp:
             _show_notice()
             if self._wl_query_var.get().strip():
                 self._wl_run_search(1)
-        tooltip(ttk.Checkbutton(search_row, text="GIFs only", variable=self._wl_gif_var,
+        tooltip(ttk.Checkbutton(opts_row, text="GIFs only", variable=self._wl_gif_var,
                                 command=_filters_changed),
-                "Show only animated GIFs").pack(side="left", padx=(10, 0))
-        tooltip(ttk.Checkbutton(search_row, text="Mature", variable=self._wl_mature_var,
+                "Show only animated GIFs").pack(side="left", padx=(12, 0))
+        tooltip(ttk.Checkbutton(opts_row, text="Mature", variable=self._wl_mature_var,
                                 command=_filters_changed),
                 "On: also search the explicit (porn) sites — sex.com, redgifs.com,\n"
                 "pornpics.com, xgroovy.com and porngifs.com — and show explicit posts;\n"
                 "their results are marked 🔞 MATURE.\n"
-                "Off: skip them — sexy, not explicit.").pack(side="left", padx=(10, 0))
-        self._wl_query_var = query_var
+                "Off: skip them — sexy, not explicit.").pack(side="left", padx=(12, 0))
+        notice = ttk.Label(opts_row, style="Muted.TLabel")
+        notice.pack(side="right")
+
+        def _show_notice() -> None:
+            notice.config(text=(
+                "🔞 Results come from adult websites and may be explicit."
+                if self._wl_mature_var.get() else
+                "🔞 Mature off: explicit sites and posts are skipped (judged by titles)."))
+        _show_notice()
 
         # AI search ideas from the story (ai_writer.suggest_searches).
-        ideas_row = ttk.Frame(win, padding=(8, 0, 8, 4))
+        ideas_row = ttk.Frame(win, padding=(0, 2, 0, 2))
         ideas_row.pack(side="top", fill="x")
         ideas_btn = tooltip(ttk.Button(ideas_row, text="✨ Search ideas from the story",
                                        style="Small.TButton"),
@@ -11459,22 +11493,13 @@ class CaptionApp:
         ideas_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
         ideas_btn.config(command=lambda: self._wl_suggest(ideas_btn, ideas_box))
 
-        status_lbl = ttk.Label(win, text="", foreground="#888", padding=(8, 2), wraplength=820,
+        status_lbl = ttk.Label(win, text="Type what you're looking for and press Enter.",
+                               style="Muted.TLabel", padding=(0, 2), wraplength=900,
                                justify="left")
         status_lbl.pack(side="top", anchor="w")
         self._wl_status_lbl = status_lbl
-        notice = ttk.Label(win, style="Muted.TLabel", padding=(8, 0))
-        notice.pack(side="top", anchor="w", before=status_lbl)
 
-        def _show_notice() -> None:
-            notice.config(text=(
-                "🔞 Results come from adult websites and may be explicit."
-                if self._wl_mature_var.get() else
-                "🔞 Mature off: explicit sites and posts are skipped (judged by their titles, "
-                "so a revealing picture can still slip through)."))
-        _show_notice()
-
-        nav_row = ttk.Frame(win, padding=8)
+        nav_row = ttk.Frame(win, padding=(0, 6, 0, 0))
         nav_row.pack(side="bottom", fill="x")
         prev_btn = ttk.Button(nav_row, text="← Prev", state="disabled")
         prev_btn.pack(side="left")
@@ -11487,27 +11512,138 @@ class CaptionApp:
         self._wl_page_lbl = page_lbl
         self._wl_search_btn = search_btn
 
-        body = ttk.Frame(win)
-        body.pack(side="top", fill="both", expand=True, padx=8, pady=(4, 0))
-        canvas = tk.Canvas(body, highlightthickness=0)
-        vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        results_frame = ttk.Frame(canvas)
-        canvas.create_window((0, 0), window=results_frame, anchor="nw")
-        results_frame.bind(
-            "<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        self._wl_results_frame = results_frame
-        self._wl_results_canvas = canvas
+        main = ttk.Frame(win)
+        main.pack(side="top", fill="both", expand=True, pady=(4, 0))
+        # The picked result, large, with Use and its post.
+        side = ttk.Frame(main, width=360)
+        side.pack(side="right", fill="y", padx=(10, 0))
+        side.pack_propagate(False)
+        self._wl_side = side
+        self._wl_big = AnimatedPreview(side, bg=self.root.cget("bg"), foreground="#888",
+                                       wraplength=320, justify="center", pady=30,
+                                       cursor="hand2")
+        self._wl_big.pack(fill="x")
+        self._wl_big.clear(self._WL_PICK_HINT)
+        self._wl_big.bind("<Double-Button-1>", lambda _e: self._wl_use_previewed())
+        self._wl_big_title = ttk.Label(side, text="", style="Muted.TLabel", wraplength=350,
+                                       justify="left")
+        self._wl_big_title.pack(fill="x", pady=(6, 0))
+        self._wl_use_btn = ttk.Button(side, text="Use this picture  →",
+                                      style="Accent.TButton", state="disabled",
+                                      command=self._wl_use_previewed)
+        self._wl_use_btn.pack(fill="x", pady=(8, 0))
+        tooltip(self._wl_use_btn, "Use it for this caption and go to the Caption Builder\n"
+                                  "(or double-click a result).")
+        self._wl_post_btn = ttk.Button(
+            side, text="Open its post in the browser", style="Small.TButton",
+            state="disabled", command=lambda: self._wl_prev and webbrowser.open(
+                self._wl_prev["post_url"]))
+        self._wl_post_btn.pack(fill="x", pady=(6, 0))
+        results = ScrollFrame(main)
+        results.pack(side="left", fill="both", expand=True)
+        self._wl_results_scroll = results
+        self._wl_results_frame = results.inner
+        self._wl_results_canvas = results.canvas
+
+        def _reflow(e=None) -> None:
+            # Re-wrap the results when the width changes (debounced: a
+            # window drag sends many of these).
+            if e is not None and e.width == self._wl_width:
+                return
+            self._wl_width = e.width if e is not None else 0
+            if getattr(self, "_wl_reflow_job", None):
+                self.root.after_cancel(self._wl_reflow_job)
+            self._wl_reflow_job = self.root.after(120, self._wl_apply_filter_all)
+        results.canvas.bind("<Configure>", _reflow, add="+")
 
         search_btn.config(command=lambda: self._wl_run_search(1))
         entry.bind("<Return>", lambda _e: self._wl_run_search(1))
         prev_btn.config(command=lambda: self._wl_run_search(max(1, self._wl_page - 1)))
         next_btn.config(command=lambda: self._wl_run_search(self._wl_page + 1))
 
-        if default_query:
-            self._wl_run_search(1)
+    _WL_PICK_HINT = ("Click a result to see it large here.\n"
+                     "Double-click one to use it straight away.")
+
+    def _wl_preview(self, url: str, post_url: str, title: str, btn=None,
+                    use: bool = False) -> None:
+        """Show a result large in the side panel (downloading it once — Use
+        then takes that same file); use=True takes it as soon as it's in."""
+        if btn is not None and btn.winfo_exists():
+            old = self._wl_sel_btn
+            if old is not None and old.winfo_exists():
+                old.config(relief="flat", bd=2, bg=self._wl_cell_bg())
+            btn.config(relief="solid", bd=3, bg=themes.accent(self._theme_name)["accent"])
+            self._wl_sel_btn = btn
+        cur = self._wl_prev
+        if cur and cur["url"] == url:
+            if use:
+                if cur.get("path"):
+                    self._wl_use_previewed()
+                else:
+                    cur["use"] = True
+            return
+        self._wl_drop_preview_file()
+        cur = self._wl_prev = {"url": url, "post_url": post_url, "title": title,
+                               "path": None, "use": use}
+        self._wl_big.config(bg=self.root.cget("bg"))
+        self._wl_big.clear("Loading…")
+        self._wl_use_btn.config(state="disabled")
+        self._wl_post_btn.config(state="normal" if post_url else "disabled")
+        self._wl_big_title.config(text=title)
+
+        def _work() -> None:
+            try:
+                path, err = web_lookup.download_to_tempfile(url), None
+            except Exception as exc:
+                log.exception("WEB_LOOKUP_DOWNLOAD_ERROR")
+                path, err = None, exc
+            self.root.after(0, lambda: self._wl_preview_ready(cur, path, err))
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _wl_cell_bg(self) -> str:
+        return self.root.cget("bg")
+
+    def _wl_preview_ready(self, cur: dict, path: Optional[str], err) -> None:
+        if cur is not self._wl_prev:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            return
+        if err is not None:
+            self._wl_big.clear(f"Couldn't download it:\n{err}")
+            return
+        cur["path"] = path
+        self._wl_use_btn.config(state="normal")
+        box = (340, max(200, self._wl_side.winfo_height() - 150))
+        self._wl_big.show(path, box, fallback="🎬 A video — use it to see it\n"
+                                              "in the Caption Builder.")
+        if cur["use"]:
+            self._wl_use_previewed()
+
+    def _wl_use_previewed(self) -> None:
+        cur = self._wl_prev
+        if not cur or not cur.get("path"):
+            return
+        self._wl_prev = None                # the file now belongs to the caption
+        self._wl_big.clear(self._WL_PICK_HINT)
+        self._wl_big_title.config(text="")
+        self._wl_use_btn.config(state="disabled")
+        self._wl_post_btn.config(state="disabled")
+        self._view_var.set("builder")
+        self._apply_view()
+        self._load_source(cur["path"], is_temp_download=True, source_url=cur["post_url"],
+                          image_url=cur["url"])
+
+    def _wl_drop_preview_file(self) -> None:
+        """Delete the downloaded file of a previewed result nobody used."""
+        cur = getattr(self, "_wl_prev", None)
+        if cur and cur.get("path"):
+            try:
+                os.unlink(cur["path"])
+            except OSError:
+                pass
 
     def _wl_suggest(self, button: ttk.Button, box: ttk.Frame) -> None:
         """Ask the AI writer for search ideas from the story; show them as
@@ -11680,7 +11816,8 @@ class CaptionApp:
             return
         self._wl_next_btn.config(state="normal")
         if image_count:
-            self._wl_status_lbl.config(text="Click an image to use it.")
+            self._wl_status_lbl.config(text="Click a picture to see it large on the "
+                                            "right; double-click to use it.")
         elif getattr(self, "_wl_filters", {}).get("gifs"):
             self._wl_status_lbl.config(text="No GIFs found in the matching posts — try Next, "
                                             "or turn off GIFs only.")
@@ -11689,13 +11826,13 @@ class CaptionApp:
 
     def _wl_add_post_block(self, post_title: str, items: list, post_url: str,
                             token: object, mature: bool = False) -> None:
-        """Render one matching post as a title header followed by a
-        horizontal strip of its own image thumbnails. Grouping by post
-        makes it obvious which thumbnails come from the same article.
-        Up to _WL_STRIP_CANDIDATES images are previewed and the first
-        _WL_MAX_IMAGES_PER_POST that pass the "Single person only" filter
-        are shown (see _wl_layout_block); a "+N more" button opens the full,
-        already-fetched gallery with no extra page request."""
+        """Render one matching post as a title header followed by its
+        thumbnails, wrapped to the width. Grouping by post makes it obvious
+        which pictures come from the same article. Up to
+        _WL_STRIP_CANDIDATES images are previewed and the first
+        _WL_MAX_IMAGES_PER_POST that pass the filters are shown (see
+        _wl_layout_block); "All N images" shows the rest of the post's
+        already-fetched gallery right there, with no extra page request."""
         if not self._wl_search_alive(token):
             return
         header = ttk.Frame(self._wl_results_frame)
@@ -11703,35 +11840,50 @@ class CaptionApp:
             # Explicit (porn) sources are labelled as such.
             tk.Label(header, text="🔞 MATURE", bg="#c0392b", fg="white", padx=4,
                      font=("TkDefaultFont", 8, "bold")).pack(side="left", padx=(0, 6))
-        header_label = ttk.Label(header, text=post_title, foreground="#555",
-                                 wraplength=680, justify="left",
+        header_label = ttk.Label(header, text=post_title, wraplength=760, justify="left",
                                  font=("TkDefaultFont", 9, "bold"))
         header_label.pack(side="left")
         similar = web_lookup.similar_query(post_title)
         if similar:
-            ttk.Button(header, text="More like this",
+            ttk.Button(header, text="More like this", style="Small.TButton",
                        command=lambda q=similar: self._wl_search_for(q)).pack(
                 side="left", padx=(8, 0))
         strip = ttk.Frame(self._wl_results_frame)
         block = {"title": post_title, "header": header, "header_label": header_label,
                  "strip": strip, "cells": [], "items": items, "post_url": post_url,
-                 "more": None}
+                 "more": None, "expanded": False, "token": token}
         self._wl_blocks.append(block)
         for item in items[:_WL_STRIP_CANDIDATES]:
-            btn = tk.Button(strip, text="…", width=12, height=6, relief="flat",
-                            command=lambda u=item["url"]: self._wl_select_image(u, post_url))
-            cell = {"btn": btn, "faces": None, "text": None, "loaded": False}
-            block["cells"].append(cell)
-            self._wl_image_buttons.append(btn)
-            fut = _WL_PREVIEW_POOL.submit(self._wl_make_preview, item)
-            fut.add_done_callback(
-                lambda f, c=cell, b=block: self.root.after(
-                    0, lambda: self._wl_on_preview(f, c, b, token)))
+            self._wl_add_cell(block, item)
         if len(items) > _WL_MAX_IMAGES_PER_POST:
-            block["more"] = ttk.Button(
-                strip, text="All images…",
-                command=lambda t=post_title, it=items, pu=post_url:
-                    self._wl_open_post_gallery(t, it, pu))
+            block["more"] = ttk.Button(strip, text=f"All {len(items)} images…",
+                                       style="Small.TButton",
+                                       command=lambda b=block: self._wl_toggle_block(b))
+        self._wl_layout_block(block)
+
+    def _wl_add_cell(self, block: dict, item: dict) -> None:
+        post_url, title, token = block["post_url"], block["title"], block["token"]
+        btn = tk.Button(block["strip"], text="…", width=12, height=6, relief="flat", bd=2,
+                        bg=self._wl_cell_bg(), cursor="hand2")
+        btn.config(command=lambda u=item["url"], b=btn: self._wl_preview(u, post_url, title, b))
+        btn.bind("<Double-Button-1>", lambda _e, u=item["url"], b=btn:
+                 self._wl_preview(u, post_url, title, b, use=True))
+        cell = {"btn": btn, "faces": None, "text": None, "loaded": False}
+        block["cells"].append(cell)
+        self._wl_image_buttons.append(btn)
+        fut = _WL_PREVIEW_POOL.submit(self._wl_make_preview, item)
+        fut.add_done_callback(
+            lambda f, c=cell, b=block: self.root.after(
+                0, lambda: self._wl_on_preview(f, c, b, token)))
+
+    def _wl_toggle_block(self, block: dict) -> None:
+        """All N images / Fewer: show the post's whole gallery in place."""
+        block["expanded"] = not block["expanded"]
+        if block["expanded"] and len(block["cells"]) < len(block["items"]):
+            for item in block["items"][len(block["cells"]):]:
+                self._wl_add_cell(block, item)
+        block["more"].config(text="Fewer" if block["expanded"]
+                             else f"All {len(block['items'])} images…")
         self._wl_layout_block(block)
 
     @staticmethod
@@ -11800,21 +11952,37 @@ class CaptionApp:
         return f"{total} hidden ({', '.join(parts)})" if parts else ""
 
     def _wl_layout_block(self, block: dict) -> None:
-        """(Re)pack a post's strip: the first _WL_MAX_IMAGES_PER_POST
-        cells that pass the filter, in gallery order; hide the whole post
-        once every candidate has loaded and none pass."""
+        """(Re)lay out a post's pictures: the first _WL_MAX_IMAGES_PER_POST
+        that pass the filters (all of them once expanded), in gallery order,
+        wrapped to the results' width; hide the whole post once every
+        candidate has loaded and none pass."""
         if not block["strip"].winfo_exists():
             return
         visible = [c for c in block["cells"] if self._wl_cell_visible(c)]
-        shown = visible[:_WL_MAX_IMAGES_PER_POST]
+        shown = visible if block.get("expanded") else visible[:_WL_MAX_IMAGES_PER_POST]
         for c in block["cells"]:
             c["btn"].pack_forget()
         if block["more"] is not None:
             block["more"].pack_forget()
-        for c in shown:
-            c["btn"].pack(side="left", padx=(0, 4))
-        if block["more"] is not None:
-            block["more"].pack(side="left", padx=(4, 0))
+        for row in block.get("rows", []):
+            row.destroy()
+        block["rows"] = []
+        widgets = [c["btn"] for c in shown]
+        if block["more"] is not None and (block.get("expanded")
+                                          or len(block["items"]) > len(shown)):
+            widgets.append(block["more"])
+        avail = max(150, self._wl_results_canvas.winfo_width() - 12)
+        row, used = None, 0
+        for w in widgets:
+            need = w.winfo_reqwidth() + 6
+            if row is None or (used + need > avail and used):
+                row = ttk.Frame(block["strip"])
+                row.pack(side="top", anchor="w", pady=(0, 4))
+                block["rows"].append(row)
+                used = 0
+            w.pack(in_=row, side="left", padx=(0, 6), anchor="center")
+            w.lift()                     # above the row frame made after it
+            used += need
 
         note = self._wl_hidden_note(block["cells"])
         title = block["title"]
@@ -11826,99 +11994,12 @@ class CaptionApp:
             block["header"].pack_forget()
             block["strip"].pack_forget()
         elif not block["header"].winfo_ismapped():
-            block["header"].pack(side="top", anchor="w", pady=(8, 2))
+            block["header"].pack(side="top", anchor="w", pady=(10, 4))
             block["strip"].pack(side="top", anchor="w", pady=(0, 4))
 
     def _wl_apply_filter_all(self) -> None:
         for block in getattr(self, "_wl_blocks", []):
             self._wl_layout_block(block)
-
-    def _wl_open_post_gallery(self, post_title: str, items: list, post_url: str) -> None:
-        """Popup listing every image in the post in a scrollable grid,
-        honouring "Single person only" like the inline strips. Picking a
-        thumbnail closes the popup and hands off to the same
-        _wl_select_image flow an inline thumbnail uses."""
-        gallery = tk.Toplevel(self._wl_win)
-        gallery.title(post_title)
-        gallery.geometry("720x620")
-        gallery.transient(self._wl_win)
-
-        thumbs: list = []  # keeps PhotoImage refs alive for this popup
-        gallery._wl_gallery_thumbs = thumbs
-        status = ttk.Label(gallery, text="", foreground="#888", padding=(6, 4))
-        status.pack(side="top", anchor="w")
-
-        canvas = tk.Canvas(gallery, highlightthickness=0)
-        vsb = ttk.Scrollbar(gallery, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        grid_frame = ttk.Frame(canvas)
-        canvas.create_window((0, 0), window=grid_frame, anchor="nw")
-        grid_frame.bind(
-            "<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-
-        def _pick(u: str) -> None:
-            gallery.destroy()
-            self._wl_select_image(u, post_url)
-
-        cells = []
-        cols = 5
-
-        def _relayout() -> None:
-            if not gallery.winfo_exists():
-                return
-            shown = [c for c in cells if self._wl_cell_visible(c)]
-            for c in cells:
-                c["btn"].grid_forget()
-            for i, c in enumerate(shown):
-                c["btn"].grid(row=i // cols, column=i % cols, padx=4, pady=4)
-            note = self._wl_hidden_note(cells)
-            loading = sum(1 for c in cells if not c["loaded"])
-            parts = [f"{len(shown)} shown"]
-            if note:
-                parts.append(note)
-            if loading:
-                parts.append(f"{loading} loading…")
-            status.config(text="  ·  ".join(parts))
-
-        def _on_preview(fut, cell: dict) -> None:
-            if not gallery.winfo_exists() or not cell["btn"].winfo_exists():
-                return
-            try:
-                img, faces, text, used = fut.result()
-                photo = ImageTk.PhotoImage(img)
-                cell["btn"].config(image=photo, text="", width=0, height=0)
-                thumbs.append(photo)
-                cell["faces"] = faces
-                cell["text"] = text
-                cell["used"] = used
-            except Exception:
-                cell["faces"] = -1
-            cell["loaded"] = True
-            _relayout()
-
-        for item in items:
-            btn = tk.Button(grid_frame, text="…", width=12, height=6, relief="flat",
-                            command=lambda u=item["url"]: _pick(u))
-            cell = {"btn": btn, "faces": None, "text": None, "loaded": False}
-            cells.append(cell)
-            fut = _WL_PREVIEW_POOL.submit(self._wl_make_preview, item)
-            fut.add_done_callback(
-                lambda f, c=cell: self.root.after(0, lambda: _on_preview(f, c)))
-        opts_row = ttk.Frame(gallery)
-        opts_row.pack(side="top", anchor="e", before=status)
-        for text, var in (("No text", self._wl_notext_var),
-                          ("Single person only", self._wl_single_var),
-                          ("Hide used", self._wl_hide_used_var)):
-            ttk.Checkbutton(opts_row, text=text, variable=var,
-                            command=lambda: (recent_store.set_setting(
-                                "wl_no_text", self._wl_notext_var.get()),
-                                recent_store.set_setting(
-                                "wl_hide_used", self._wl_hide_used_var.get()),
-                                _relayout(), self._wl_apply_filter_all())).pack(
-                side="left", padx=(0, 8))
-        _relayout()
 
     def _wl_apply_thumb(self, photo: ImageTk.PhotoImage, button: tk.Button) -> None:
         if not button.winfo_exists():
@@ -11930,48 +12011,6 @@ class CaptionApp:
         # auto-size to the actual (now much larger) thumbnail instead.
         button.config(image=photo, text="", width=0, height=0)
         self._wl_thumbs.append(photo)  # keep alive — Button only holds a weak ref
-
-    def _wl_select_image(self, url: str, post_url: str) -> None:
-        self._wl_status_lbl.config(text="Downloading selected image…", foreground="#888")
-        for btn in self._wl_image_buttons:
-            if btn.winfo_exists():
-                btn.config(state="disabled")
-        self._wl_prev_btn.config(state="disabled")
-        self._wl_next_btn.config(state="disabled")
-        self._wl_search_btn.config(state="disabled")
-
-        def _work() -> None:
-            try:
-                path = web_lookup.download_to_tempfile(url)
-            except Exception as exc:
-                log.exception("WEB_LOOKUP_DOWNLOAD_ERROR")
-                self.root.after(0, lambda e=exc: self._wl_on_download_done(None, e, post_url))
-                return
-            self.root.after(0, lambda p=path: self._wl_on_download_done(p, None, post_url, url))
-
-        threading.Thread(target=_work, daemon=True).start()
-
-    def _wl_on_download_done(self, path: Optional[str], exc: Optional[Exception],
-                              post_url: Optional[str] = None,
-                              image_url: Optional[str] = None) -> None:
-        if not self._wl_win or not self._wl_win.winfo_exists():
-            return
-        if exc is not None:
-            messagebox.showerror("Download Failed", f"Couldn't download image:\n{exc}",
-                                 parent=self._wl_win)
-            self._wl_status_lbl.config(text="Search results", foreground="#888")
-            for btn in self._wl_image_buttons:
-                if btn.winfo_exists():
-                    btn.config(state="normal")
-            self._wl_prev_btn.config(state="normal" if self._wl_page > 1 else "disabled")
-            self._wl_next_btn.config(state="normal")
-            self._wl_search_btn.config(state="normal")
-            return
-        win = self._wl_win
-        self._wl_win = None
-        win.destroy()
-        self._load_source(path, is_temp_download=True, source_url=post_url,
-                          image_url=image_url)
 
     def _export_fps(self) -> float:
         """FPS to use when encoding an MP4 — the source video's fps if known,
