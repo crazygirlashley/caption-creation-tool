@@ -255,6 +255,8 @@ _WHATS_NEW = {
              "of a separate window, and results wrap to the window's width"),
         ]),
         ("Look and feel", [
+            ("Line icons", "the toolbar and Settings use Windows' own line icons, tinted to "
+             "the theme, so they look the same size and weight in every theme"),
             ("Settings page", "⚙ Settings opens a page instead of a menu and windows: pick a "
              "theme from previews, set up the AI writer and DeviantArt, and read What's new for "
              "any version. Esc or Back to work returns to what you were doing"),
@@ -850,6 +852,33 @@ _EMOJI_RE = re.compile(
     "|(?:" + _EMOJI_BASE
     + "(?:[\uFE0E\uFE0F]|[\U0001F3FB-\U0001F3FF]|\u200D" + _EMOJI_BASE + "?)*)")
 _EMOJI_MODIFIERS = re.compile("[\uFE0E\uFE0F\U0001F3FB-\U0001F3FF]")
+
+
+_ICON_FONT_PATH = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "segmdl2.ttf")
+# Windows' own line icons (Segoe MDL2 Assets), by what they're for.
+_GLYPHS = {"editor": 0xE70F, "builder": 0xEB9F, "ai": 0xE790, "find": 0xE721,
+           "open": 0xED25, "save": 0xE74E, "settings": 0xE713, "back": 0xE72B,
+           "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734}
+
+
+@functools.lru_cache(maxsize=128)
+def _glyph_image(key: str, color: str, px: int = 16) -> Optional[Image.Image]:
+    """One of Windows' line icons (_GLYPHS) in `color`, px square — drawn
+    large and scaled down so it stays smooth."""
+    try:
+        font = ImageFont.truetype(_ICON_FONT_PATH, 96)
+    except OSError:
+        return None
+    big = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    ImageDraw.Draw(big).text((16, 16), chr(_GLYPHS[key]), font=font, fill=color)
+    box = big.getbbox()
+    if not box:
+        return None
+    big = big.crop(box)
+    big.thumbnail((px, px), Image.LANCZOS)
+    out = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    out.paste(big, ((px - big.width) // 2, (px - big.height) // 2))
+    return out
 
 
 @functools.lru_cache(maxsize=64)
@@ -3619,6 +3648,49 @@ class CaptionApp:
     # UI
     # ------------------------------------------------------------------
 
+    def _iconize(self, widget, key: str, text: str, accent: bool = False):
+        """Give a button a line icon (_GLYPHS[key]) before its text, tinted
+        to the theme — the button's text color, and the highlight text
+        color when it's selected (a view button) or an accent button. Kept
+        in step with theme switches (_retint_icons). Returns the widget."""
+        self.__dict__.setdefault("_icon_widgets", []).append((widget, key, text, accent))
+        self._tint_icon(widget, key, text, accent)
+        return widget
+
+    def _tint_icon(self, widget, key: str, text: str, accent: bool) -> None:
+        a = themes.accent(self._theme_name)
+
+        def _hex(color: str, default: str) -> str:
+            # Tk knows system color names (Basic's "SystemWindowText");
+            # Pillow needs #rrggbb.
+            try:
+                r, g, b = (v // 257 for v in self.root.winfo_rgb(color))
+                return f"#{r:02x}{g:02x}{b:02x}"
+            except (tk.TclError, TypeError):
+                return default
+        fg = _hex(themes.classic_colors(self._theme_name)["fg"], "#000000")
+        hi = _hex(a.get("accent_fg") or "#ffffff", "#ffffff")
+        if self._theme_name == "basic":
+            hi = fg                 # Basic's buttons are native: no colored highlight
+        normal = _glyph_image(key, hi if accent else fg)
+        if normal is None:
+            return                          # no icon font: the plain text stays
+        selected = _glyph_image(key, hi)
+        cache = self.__dict__.setdefault("_icon_cache", {})
+        imgs = []
+        for img in (normal, selected):
+            k = id(img)
+            if k not in cache:
+                cache[k] = ImageTk.PhotoImage(img)
+            imgs.append(cache[k])
+        widget.configure(text="  " + text, compound="left",
+                         image=(imgs[0], "selected", imgs[1], "pressed", imgs[1]))
+
+    def _retint_icons(self) -> None:
+        for widget, key, text, accent in getattr(self, "_icon_widgets", []):
+            if widget.winfo_exists():
+                self._tint_icon(widget, key, text, accent)
+
     def _build_ui(self) -> None:
         # ---- Toolbar (top) ----
         bar = ttk.Frame(self.root, padding=(6, 5))
@@ -3627,7 +3699,8 @@ class CaptionApp:
         # buttons precede it — DA Settings and the theme picker live here
         # now instead of as standalone toolbar buttons.
         self._settings_btn = tooltip(
-            ttk.Button(bar, text="⚙  Settings", command=self._open_settings_menu),
+            self._iconize(ttk.Button(bar, text="⚙  Settings", command=self._open_settings_menu),
+                          "settings", "Settings"),
             "Settings: theme, AI writer, DeviantArt and what's new")
         self._settings_btn.pack(side="right", padx=4)
         # Editor (write the caption) / Caption Builder (put it on the image).
@@ -3641,16 +3714,20 @@ class CaptionApp:
                                     "and browse everything you've made  (Ctrl+3)"),
                 ("🔎  Find Online", "find", "Search the web for a picture or GIF to caption\n"
                  "(gallery sites, Wikimedia Commons and, with Mature on, adult sites)  (Ctrl+4)")):
-            btn = tooltip(ttk.Radiobutton(bar, text=label, value=value, variable=self._view_var,
-                                          style="View.Toolbutton", command=self._apply_view),
+            btn = tooltip(self._iconize(
+                ttk.Radiobutton(bar, text=label, value=value, variable=self._view_var,
+                                style="View.Toolbutton", command=self._apply_view),
+                value, label.split(None, 1)[1]),
                           tip)
             btn.pack(side="left", padx=(0, 2))
             self._view_btns[value] = btn
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6, pady=4)
-        tooltip(ttk.Button(bar, text="📂  Open…", command=self._open),
+        tooltip(self._iconize(ttk.Button(bar, text="📂  Open…", command=self._open),
+                              "open", "Open…"),
                 "Open an image, GIF or MP4  (Ctrl+O)\nTip: you can also drag files onto the window"
                 ).pack(side="left", padx=4)
-        tooltip(ttk.Button(bar, text="💾  Save…", style="Accent.TButton", command=self._save),
+        tooltip(self._iconize(ttk.Button(bar, text="💾  Save…", style="Accent.TButton",
+                                         command=self._save), "save", "Save…", accent=True),
                 "Export the captioned image, GIF or MP4  (Ctrl+S)").pack(side="left", padx=4)
         file_btn = ttk.Menubutton(bar, text="File")
         tooltip(file_btn, "Recent files and projects (Ctrl+Shift+S / Ctrl+Shift+O)")
@@ -5869,12 +5946,15 @@ class CaptionApp:
         ttk.Label(nav, text="⚙  Settings", style="Heading.TLabel").pack(anchor="w",
                                                                        pady=(0, 10))
         self._settings_page_var = tk.StringVar(value="look")
+        icons = {"look": "look", "ai": "writer", "da": "da", "whatsnew": "whatsnew"}
         for key, label in self._SETTINGS_PAGES:
-            ttk.Radiobutton(nav, text=label, value=key, variable=self._settings_page_var,
-                            style="View.Toolbutton",
-                            command=lambda k=key: self._open_settings_page(k)).pack(
-                fill="x", pady=(0, 3))
-        tooltip(ttk.Button(nav, text="←  Back to work", command=self._settings_back),
+            rb = ttk.Radiobutton(nav, text=label, value=key, variable=self._settings_page_var,
+                                 style="Nav.Toolbutton",
+                                 command=lambda k=key: self._open_settings_page(k))
+            self._iconize(rb, icons[key], label.split(None, 1)[1])
+            rb.pack(fill="x", pady=(0, 3))
+        tooltip(self._iconize(ttk.Button(nav, text="←  Back to work",
+                                         command=self._settings_back), "back", "Back to work"),
                 "Back to the view you came from (Esc)").pack(side="bottom", fill="x")
         ttk.Label(nav, text=f"Caption Creator {_app_version()}", style="Muted.TLabel").pack(
             side="bottom", anchor="w", pady=(0, 8))
@@ -7378,6 +7458,7 @@ class CaptionApp:
             if ph is not None:
                 ph.update()
         self._canvas.configure(bg=themes.accent(name)["canvas"])
+        self._retint_icons()
         if getattr(self, "_ai_recolor", None):
             self._ai_recolor()
         for sf in getattr(self, "_tab_scrolls", []) + [getattr(self, "_settings_scroll", None)]:

@@ -322,6 +322,14 @@ def _apply_layout_styles(style: ttk.Style, c: Optional[dict]) -> None:
         style.map("View.Toolbutton",
                   background=[("selected", a["accent"]), ("active", c["hover"])],
                   foreground=[("selected", a["accent_fg"])])
+        # Sidebar menu (the Settings page): quiet until hovered or chosen.
+        style.configure("Nav.Toolbutton", padding=(12, 7), anchor="w", relief="flat",
+                        background=c["bg"], foreground=c["fg"], bordercolor=c["bg"],
+                        font=(_ui_family(), UI_FONT_SIZE))
+        style.map("Nav.Toolbutton",
+                  background=[("selected", a["accent"]), ("active", c["hover"])],
+                  foreground=[("selected", a["accent_fg"])],
+                  bordercolor=[("selected", a["accent"])])
         style.configure("Card.TFrame", background=c["panel"])
         style.configure("Card.TLabel", background=c["panel"], foreground=c["fg"])
         style.configure("CardMuted.TLabel", background=c["panel"], foreground=c["muted_fg"])
@@ -351,6 +359,8 @@ def _apply_layout_styles(style: ttk.Style, c: Optional[dict]) -> None:
         style.configure("TScrollbar", arrowsize=12, gripcount=0)
     else:
         style.configure("View.Toolbutton", padding=(14, 5), font=(_ui_family(), UI_FONT_SIZE, "bold"))
+        style.configure("Nav.Toolbutton", padding=(12, 7), anchor="w",
+                        font=(_ui_family(), UI_FONT_SIZE))
         for name in ("Card.TFrame", "Card.TLabel", "CardMuted.TLabel", "Card.TLabelframe",
                      "Card.TCheckbutton"):
             style.configure(name, background="SystemButtonFace")
