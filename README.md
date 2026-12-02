@@ -281,7 +281,8 @@ Double-click `run.bat`. It uses `python` from your system PATH, so no editing ne
 ## AI Writer (Optional)
 
 **✍ AI Write…** (Caption Builder, under the caption box) / **Write a story from a prompt…** (Editor) turns a prompt into a caption
-story and streams it straight into the caption text — e.g. *"TG story, first
+story. It opens as a panel in the Editor (in place of its sidebar; **Done** puts the
+sidebar back) and streams the story straight into the text beside it — e.g. *"TG story, first
 person POV of a man waking up from hypnosis to find his sister feminized him,
 ending on her line: …"*. Pick a length — Very short (~60), Short (~150), Medium (~300),
 Long (~500, the default) or Very long (1000+ words) — and whether it

@@ -255,6 +255,10 @@ _WHATS_NEW = {
              "of a separate window, and results wrap to the window's width"),
         ]),
         ("Look and feel", [
+            ("Write with AI", "opens as a panel in the Editor, right beside the story it "
+             "writes, instead of a separate window; its Settings button opens the Settings page"),
+            ("Section headings", "every Caption Builder tab is grouped under small headings "
+             "(Title, Style, Picture, Framing, Censor…)"),
             ("Line icons", "the toolbar and Settings use Windows' own line icons, tinted to "
              "the theme, so they look the same size and weight in every theme"),
             ("Settings page", "⚙ Settings opens a page instead of a menu and windows: pick a "
@@ -648,6 +652,8 @@ _EDITOR_SIDEBAR_W = 340
 # With a background image, the Editor's writing card stops at this width
 # (comfortable line length) so the background shows around it.
 _EDITOR_MAX_TEXT_W = 860
+# The Editor's sidebar while Write with AI is open in it (it needs more room).
+_EDITOR_WRITER_W = 470
 # Image height the title/tagline sizes are meant for when "Scale title &
 # tagline with image" is on.
 _OVERLAY_REF_H = 300
@@ -7021,51 +7027,80 @@ class CaptionApp:
             _update_count()
 
     def _open_ai_writer(self) -> None:
-        """Prompt → story dialog. The story streams straight into the
-        caption box (replacing or appending), and the preview refreshes
-        once it's done."""
+        """Prompt → story. Opens as a panel in the Editor view, in place of
+        its sidebar, so the story streams into the Editor right beside it
+        (replacing or appending); the preview refreshes once it's done. In
+        the Text Boxes format (no Editor) it's a window instead."""
         if getattr(self, "_ai_win", None) is not None and self._ai_win.winfo_exists():
-            self._ai_win.lift()
+            if self._ai_win_embedded:
+                self._view_var.set("editor")
+                self._apply_view()
+            else:
+                self._ai_win.lift()
             return
         settings = self._ensure_ai_ready()
         if not settings:
             return
 
-        win = tk.Toplevel(self.root)
+        embedded = not self._overlay_mode()
+        self._ai_win_embedded = embedded
+        if embedded:
+            self._view_var.set("editor")
+            self._apply_view()
+            ed = self._editor_view
+            win = ttk.Frame(ed, padding=(8, 0, 8, 8))
+            head = ttk.Frame(win)
+            head.pack(fill="x", pady=(0, 6))
+            ttk.Label(head, text="✍  Write with AI", style="Heading.TLabel").pack(side="left")
+            tooltip(ttk.Button(head, text="Done", style="Small.TButton",
+                               command=lambda: _close()),
+                    "Back to the AI writing tools (a story being written carries on)"
+                    ).pack(side="right")
+            ed.itemconfigure(self._editor_side_win, window=win)
+            self._editor_side_current = win
+            self._editor_side_w = _EDITOR_WRITER_W
+            self._layout_editor()
+        else:
+            win = tk.Toplevel(self.root)
+            win.title("Write with AI")
+            win.transient(self.root)
+            win.minsize(420, 320)
         self._ai_win = win
-        win.title("Write with AI")
-        win.transient(self.root)
-        win.minsize(420, 320)
-        body = ttk.Frame(win, padding=12)
+        wrap = 400 if embedded else 460
+        body = ttk.Frame(win, padding=0 if embedded else 12)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
 
         ttk.Label(body, text="Describe the story — POV, who does what, how it ends, "
-                             "any lines to include:", wraplength=460).grid(
+                             "any lines to include:", wraplength=wrap).grid(
             row=0, column=0, columnspan=2, sticky="w")
-        prompt_box = tk.Text(body, width=56, height=8, wrap="word", relief="solid",
-                             bd=1, padx=4, pady=4)
+        prompt_box = tk.Text(body, width=40 if embedded else 56, height=8, wrap="word",
+                             relief="solid", bd=1, padx=4, pady=4)
         prompt_box.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(4, 8))
         prompt_box.insert("1.0", getattr(self, "_ai_last_prompt", ""))
         prompt_box.focus_set()
 
+        # Length / Style (+ Authors) / Replace or add, one to a line.
         opts = ttk.Frame(body)
         opts.grid(row=2, column=0, columnspan=2, sticky="ew")
-        ttk.Label(opts, text="Length:").pack(side="left")
+        ttk.Label(opts, text="Length:").grid(row=0, column=0, sticky="w", pady=2)
         length_var = tk.StringVar(value=getattr(self, "_ai_last_length", "Long (~500 words)"))
-        ttk.Combobox(opts, textvariable=length_var, state="readonly", width=20,
-                     values=list(ai_writer.LENGTHS)).pack(side="left", padx=(6, 14))
-        ttk.Label(opts, text="Style:").pack(side="left")
+        ttk.Combobox(opts, textvariable=length_var, state="readonly", width=22,
+                     values=list(ai_writer.LENGTHS)).grid(row=0, column=1, sticky="w",
+                                                          padx=6, pady=2)
+        ttk.Label(opts, text="Style:").grid(row=1, column=0, sticky="w", pady=2)
+        style_line = ttk.Frame(opts)
+        style_line.grid(row=1, column=1, sticky="w", padx=6, pady=2)
         style_var = tk.StringVar(value=settings.get("style") or ai_writer.DEFAULT_STYLE)
-        style_combo = ttk.Combobox(opts, textvariable=style_var, state="readonly", width=15,
+        style_combo = ttk.Combobox(style_line, textvariable=style_var, state="readonly",
+                                   width=22,
                                    values=list(ai_writer.STYLES) + ai_writer.author_style_names())
         tooltip(style_combo,
                 "Smutty & casual: plain everyday words, short punchy sentences — how\n"
                 "most TG captions read. Steamy romance: warmer and more emotional.\n"
                 "Literary: polished prose. Author: writes like a writer whose stories\n"
-                "you've added under Authors… (for example, your own).").pack(
-            side="left", padx=(6, 2))
+                "you've added under Authors… (for example, your own).").pack(side="left")
 
         def _authors_changed(selected: Optional[str] = None) -> None:
             names = ai_writer.author_style_names()
@@ -7074,15 +7109,19 @@ class CaptionApp:
                 style_var.set(ai_writer.AUTHOR_PREFIX + selected)
             elif style_var.get() not in list(ai_writer.STYLES) + names:
                 style_var.set(ai_writer.DEFAULT_STYLE)
-        tooltip(ttk.Button(opts, text="Authors…", style="Small.TButton",
-                           command=lambda: self._authors_dialog(win, settings, _authors_changed)),
+        tooltip(ttk.Button(style_line, text="Authors…", style="Small.TButton",
+                           command=lambda: self._authors_dialog(win.winfo_toplevel(), settings,
+                                                                _authors_changed)),
                 "Teach the AI to write like an author — paste in stories you've written\n"
-                "and it builds a style profile to imitate").pack(side="left", padx=(0, 14))
+                "and it builds a style profile to imitate").pack(side="left", padx=(6, 0))
+        ttk.Label(opts, text="Story:").grid(row=2, column=0, sticky="w", pady=2)
+        mode_line = ttk.Frame(opts)
+        mode_line.grid(row=2, column=1, sticky="w", padx=6, pady=2)
         mode_var = tk.StringVar(value="replace")
-        ttk.Radiobutton(opts, text="Replace caption", value="replace",
+        ttk.Radiobutton(mode_line, text="Replace the caption", value="replace",
                         variable=mode_var).pack(side="left")
-        ttk.Radiobutton(opts, text="Add to end", value="append",
-                        variable=mode_var).pack(side="left", padx=(6, 0))
+        ttk.Radiobutton(mode_line, text="Add to the end", value="append",
+                        variable=mode_var).pack(side="left", padx=(8, 0))
 
         # X-Change: write it as an X-Change pill story. A pill is Color +
         # Duration + Flavor, with the rules from the X-Change wiki.
@@ -7149,7 +7188,7 @@ class CaptionApp:
             if xc_color.get() in ai_writer.XCHANGE_COLORS:
                 xc_color.set("None")          # one genre at a time
             for i, (key, (label, table)) in enumerate(ai_writer.GENRES[name][1].items()):
-                row, col = divmod(i, 3)
+                row, col = divmod(i, 2 if embedded else 3)
                 ttk.Label(g_opts, text=label + ":").grid(row=row, column=col * 2, sticky="e",
                                                         padx=(8 if col else 0, 2), pady=1)
                 var = tk.StringVar(value=last_g.get(key) if last_g.get("name") == name
@@ -7182,7 +7221,8 @@ class CaptionApp:
             side="left")
         describe_btn = ttk.Button(pic_head, text="Describe picture", style="Small.TButton")
         describe_btn.pack(side="right")
-        pic_box = tk.Text(pic, width=56, height=3, wrap="word", relief="solid", bd=1,
+        pic_box = tk.Text(pic, width=40 if embedded else 56, height=3, wrap="word",
+                          relief="solid", bd=1,
                           padx=4, pady=4)
         pic_box.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         pic_hint = Placeholder(pic_box, "What's in the picture — filled in by Describe "
@@ -7209,6 +7249,10 @@ class CaptionApp:
         _show_models()
 
         def _change_settings() -> None:
+            if embedded:
+                # The Settings page; Write picks up what's saved there.
+                self._open_settings_page("ai")
+                return
             new = self._ai_settings_dialog()
             if new:
                 settings.update(new)
@@ -7216,13 +7260,15 @@ class CaptionApp:
         ttk.Button(body, text="Settings…", command=_change_settings).grid(
             row=5, column=1, sticky="e", pady=(8, 0))
 
-        status = ttk.Label(body, text="", foreground="#888", wraplength=460)
+        status = ttk.Label(body, text="", foreground="#888", wraplength=wrap)
         status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
         btns = ttk.Frame(body)
         btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(10, 0))
-        gen_btn = ttk.Button(btns, text="Write")
+        gen_btn = ttk.Button(btns, text="✍  Write", style="Accent.TButton")
+        tooltip(gen_btn, "Write the story  (Ctrl+Enter)")
         stop_btn = ttk.Button(btns, text="Stop", state="disabled")
-        ttk.Button(btns, text="Close", command=lambda: _close()).pack(side="right")
+        if not embedded:
+            ttk.Button(btns, text="Close", command=lambda: _close()).pack(side="right")
         stop_btn.pack(side="right", padx=(0, 6))
         gen_btn.pack(side="right", padx=(0, 6))
 
@@ -7341,6 +7387,10 @@ class CaptionApp:
                 return
             self._ai_last_prompt = prompt
             self._ai_last_length = length_var.get()
+            if embedded:                     # anything changed on the Settings page
+                settings.update({k: v for k, v in ai_writer.load_settings().items()
+                                 if k != "style"})
+                _show_models()
             if settings.get("style") != style_var.get():
                 settings["style"] = style_var.get()
                 stored = ai_writer.load_settings()
@@ -7412,13 +7462,23 @@ class CaptionApp:
                 status.config(text="Stopping…")
 
         def _close() -> None:
-            _stop()
+            if not embedded:
+                _stop()
             self._ai_win = None
+            if embedded:
+                # Back to the sidebar. A story still being written carries
+                # on into the Editor (its callbacks check win exists).
+                ed = self._editor_view
+                ed.itemconfigure(self._editor_side_win, window=self._editor_side)
+                self._editor_side_current = self._editor_side
+                self._editor_side_w = _EDITOR_SIDEBAR_W
+                self._layout_editor()
             win.destroy()
 
         gen_btn.config(command=_generate)
         stop_btn.config(command=_stop)
-        win.protocol("WM_DELETE_WINDOW", _close)
+        if not embedded:
+            win.protocol("WM_DELETE_WINDOW", _close)
         prompt_box.bind("<Control-Return>", lambda _e: (_generate(), "break")[1])
 
     def _set_theme(self, name: str) -> None:
@@ -10739,7 +10799,8 @@ class CaptionApp:
         if w <= 1 or h <= 1:
             return
         on = self._wall_active()
-        side_w = _EDITOR_SIDEBAR_W
+        side_w = getattr(self, "_editor_side_w", _EDITOR_SIDEBAR_W)
+        side = getattr(self, "_editor_side_current", None) or self._editor_side
         if on:
             # Leave plenty of the background showing: wide margins, the
             # writing card capped at a comfortable reading width and centered
@@ -10751,7 +10812,8 @@ class CaptionApp:
             card_h = max(160, h - 2 * margin)
             # The sidebar doesn't propagate its size, so measure its grid
             # contents (+ bottom padding) for its natural height.
-            content_h = self._editor_side.grid_bbox()[3] + 16
+            content_h = (self._editor_side.grid_bbox()[3] + 16 if side is self._editor_side
+                         else h)              # the writer: full height (it grows)
             side_h = min(max(100, h - 2 * margin), max(100, content_h))
         else:
             margin, gap = 10, 12
