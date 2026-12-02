@@ -877,7 +877,7 @@ _GLYPHS = {"editor": 0xE70F, "builder": 0xEB9F, "ai": 0xE790, "find": 0xE721,
            "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734,
            "smooth": 0xE7E6, "shorten": 0xE8C6, "expand": 0xE710, "grammar": 0xE73E,
            "spicy": 0xEB51, "match": 0xEB9F, "custom": 0xE8BD, "stop": 0xE711,
-           "sparkle": 0xE945}
+           "sparkle": 0xE945, "file": 0xE8A5}
 
 
 @functools.lru_cache(maxsize=128)
@@ -3752,7 +3752,7 @@ class CaptionApp:
         tooltip(self._iconize(ttk.Button(bar, text="💾  Save…", style="Accent.TButton",
                                          command=self._save), "save", "Save…", accent=True),
                 "Export the captioned image, GIF or MP4  (Ctrl+S)").pack(side="left", padx=4)
-        file_btn = ttk.Menubutton(bar, text="File")
+        file_btn = self._iconize(ttk.Menubutton(bar, text="File"), "file", "File")
         tooltip(file_btn, "Recent files and projects (Ctrl+Shift+S / Ctrl+Shift+O)")
         self._file_menu = tk.Menu(file_btn, tearoff=False, postcommand=self._fill_file_menu)
         file_btn.config(menu=self._file_menu)
@@ -3766,7 +3766,8 @@ class CaptionApp:
         self._toolbar_sep.pack(side="left", fill="y", padx=6, pady=4)
         # DA Login is hidden once _da_update_status confirms a cached login token;
         # Send to DA and Log Out are only shown once that same check passes.
-        self._da_login_btn = ttk.Button(bar, text="DA Login", command=self._da_login)
+        self._da_login_btn = self._iconize(
+            ttk.Button(bar, text="DA Login", command=self._da_login), "da", "DA Login")
         self._da_login_btn.pack(side="left", padx=2)
         self._da_send_btn = ttk.Button(bar, text="Send to DA…", command=self._da_send)
         self._da_logout_btn = ttk.Button(bar, text="Log Out", command=self._da_logout)
