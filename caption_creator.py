@@ -4013,11 +4013,11 @@ class CaptionApp:
         combo.bind("<FocusOut>", _reset_values)
 
     @staticmethod
-    def _panel_section(f: ttk.Frame, r: int, title: str) -> int:
+    def _panel_section(f: ttk.Frame, r: int, title: str, first: bool = False) -> int:
         """A small section heading with a rule, across a settings grid;
-        returns the next free row."""
+        returns the next free row. `first`: at the top of a tab (no gap above)."""
         row = ttk.Frame(f)
-        row.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(12, 2))
+        row.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(0 if first else 12, 2))
         ttk.Label(row, text=title.upper(), style="Muted.TLabel",
                   font=("Segoe UI", 8, "bold")).pack(side="left")
         ttk.Separator(row, orient="horizontal").pack(side="left", fill="x", expand=True,
@@ -4452,8 +4452,7 @@ class CaptionApp:
 
     def _build_xchange_tab(self, f: ttk.Frame) -> None:
         f.columnconfigure(1, weight=1)
-        r = 0
-
+        r = self._panel_section(f, 0, "Title", first=True)
         ttk.Label(f, text="Title Text:").grid(row=r, column=0, sticky="nw", pady=4)
         self._header_text_box = tk.Text(f, width=18, height=3, wrap="word",
                                         relief="solid", bd=1, padx=3, pady=3,
@@ -4463,6 +4462,7 @@ class CaptionApp:
         self._header_text_box.bind("<KeyRelease>", lambda _: self._on_text_keyrelease())
         r += 1
 
+        r = self._panel_section(f, r, "Style")
         ttk.Label(f, text="Header Font:").grid(row=r, column=0, sticky="w", pady=4)
         header_font_combo = ttk.Combobox(f, textvariable=self._header_font_var,
                                          values=_font_list(), width=16)
@@ -4491,6 +4491,7 @@ class CaptionApp:
             row=r, column=0, columnspan=2, sticky="w", pady=(0, 8))
         r += 1
 
+        r = self._panel_section(f, r, "Text", first=True)
         ttk.Label(f, text="Footer Text:").grid(row=r, column=0, sticky="nw", pady=4)
         self._footer_text_box = tk.Text(f, width=18, height=3, wrap="word",
                                         relief="solid", bd=1, padx=3, pady=3,
@@ -4500,6 +4501,7 @@ class CaptionApp:
         self._footer_text_box.bind("<KeyRelease>", lambda _: self._on_text_keyrelease())
         r += 1
 
+        r = self._panel_section(f, r, "Style")
         ttk.Label(f, text="Footer Font:").grid(row=r, column=0, sticky="w", pady=4)
         footer_font_combo = ttk.Combobox(f, textvariable=self._footer_font_var,
                                          values=_font_list(), width=16)
@@ -4529,8 +4531,7 @@ class CaptionApp:
 
     def _build_watermark_tab(self, f: ttk.Frame) -> None:
         f.columnconfigure(1, weight=1)
-        r = 0
-
+        r = self._panel_section(f, 0, "Picture", first=True)
         ttk.Button(f, text="Load Watermark Image…",
                    command=self._load_watermark).grid(
             row=r, column=0, columnspan=2, sticky="w", pady=(0, 6))
@@ -4577,8 +4578,7 @@ class CaptionApp:
         r += 1
 
         # Text watermark — a signature like "@yourname", with or without an image.
-        ttk.Separator(f).grid(row=r, column=0, columnspan=2, sticky="ew", pady=(10, 8))
-        r += 1
+        r = self._panel_section(f, r, "Text")
         ttk.Label(f, text="Text:").grid(row=r, column=0, sticky="w", pady=4)
         tooltip(ttk.Entry(f, textvariable=self._wm_text_var, width=22),
                 "A text watermark such as @yourname — shown beside the image\n"
@@ -5597,7 +5597,7 @@ class CaptionApp:
     def _build_image_tab(self, f: ttk.Frame) -> None:
         """Framing: zoom into the picture and choose which part shows."""
         f.columnconfigure(1, weight=1)
-        r = 0
+        r = self._panel_section(f, 0, "Framing", first=True)
         rows = (("Zoom:", self._zoom_var, 1.0, 4.0, lambda v: f"{v:.0%}"),
                 ("Left / right:", self._pan_x_var, -1.0, 1.0, lambda v: f"{v:+.0%}"),
                 ("Up / down:", self._pan_y_var, -1.0, 1.0, lambda v: f"{v:+.0%}"))
@@ -5626,9 +5626,8 @@ class CaptionApp:
         r += 1
 
         # Before / After
-        ttk.Separator(f).grid(row=r, column=0, columnspan=2, sticky="ew", pady=(12, 8))
-        r += 1
-        ttk.Checkbutton(f, text="Before & after", variable=self._ba_on_var,
+        r = self._panel_section(f, r, "Before & after")
+        ttk.Checkbutton(f, text="Show before & after", variable=self._ba_on_var,
                         command=self._on_ba_toggle).grid(row=r, column=0, columnspan=2,
                                                          sticky="w")
         r += 1
@@ -5664,11 +5663,9 @@ class CaptionApp:
     # ------------------------------------------------------------------
 
     def _build_censor_section(self, f: ttk.Frame, r: int) -> int:
-        ttk.Separator(f).grid(row=r, column=0, columnspan=2, sticky="ew", pady=(12, 8))
-        r += 1
-        ttk.Label(f, text="Censor:").grid(row=r, column=0, sticky="w")
+        r = self._panel_section(f, r, "Censor")
         add = ttk.Frame(f)
-        add.grid(row=r, column=1, sticky="w", padx=6)
+        add.grid(row=r, column=0, columnspan=2, sticky="w", pady=(2, 0))
         for label, style in (("＋ Blur", "blur"), ("＋ Pixelate", "pixelate"), ("＋ Bar", "bar")):
             ttk.Button(add, text=label, command=lambda s=style: self._cz_add(s)).pack(
                 side="left", padx=(0, 4))
