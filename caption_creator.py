@@ -7126,6 +7126,8 @@ class CaptionApp:
             if ph is not None:
                 ph.update()
         self._canvas.configure(bg=themes.accent(name)["canvas"])
+        if getattr(self, "_ai_recolor", None):
+            self._ai_recolor()
         if getattr(self, "_editor_view", None) is not None:
             self._load_wallpaper()  # re-dim toward the new theme's background
 
@@ -8583,7 +8585,8 @@ class CaptionApp:
                 "scheduler": cfg.get("scheduler") if cfg.get("scheduler")
                 in image_gen.SCHEDULERS else "",
                 "launch": cfg.get("launch", ""),
-                "server_open": bool(cfg.get("server_open", True))}
+                "server_open": bool(cfg.get("server_open", True)),
+                "settings_hidden": bool(cfg.get("settings_hidden", False))}
 
     def _image_gen_dialog(self) -> None:
         """File → AI Picture / GIF…: switch to the AI Art view."""
@@ -8617,12 +8620,15 @@ class CaptionApp:
         on = self._wall_active()
         margin, gap = (22, 22) if on else (4, 6)
         top = margin if on else 0
+        hidden = getattr(self, "_ai_settings_hidden", False)
         left_w = min(self._AI_LEFT_W, max(300, w // 2))
         card_h = max(100, h - top - margin)
         av.coords(self._ai_left_win, margin, top)
-        av.itemconfigure(self._ai_left_win, width=left_w, height=card_h)
-        av.coords(self._ai_right_win, margin + left_w + gap, top)
-        av.itemconfigure(self._ai_right_win, width=max(200, w - left_w - 2 * margin - gap),
+        av.itemconfigure(self._ai_left_win, width=left_w, height=card_h,
+                         state="hidden" if hidden else "normal")
+        right_x = margin if hidden else margin + left_w + gap
+        av.coords(self._ai_right_win, right_x, top)
+        av.itemconfigure(self._ai_right_win, width=max(200, w - right_x - margin),
                          height=card_h)
         self._update_wall_items()
 
@@ -8761,6 +8767,23 @@ class CaptionApp:
                            command=lambda: (os.makedirs(self._GEN_DIR, exist_ok=True),
                                             os.startfile(self._GEN_DIR))),
                 "Open the folder the pictures are kept in.").pack(side="right")
+        self._ai_settings_hidden = bool(cfg.get("settings_hidden"))
+        side_btn = ttk.Button(gtool, style="Small.TButton")
+        side_btn.pack(side="right", padx=(0, 6))
+        tooltip(side_btn, "Hide the settings to give the gallery the whole window\n"
+                          "(or show them again).")
+
+        def _show_side_btn() -> None:
+            side_btn.config(text="▶ Show settings" if self._ai_settings_hidden
+                            else "◀ Hide settings")
+
+        def _toggle_side() -> None:
+            self._ai_settings_hidden = not self._ai_settings_hidden
+            _show_side_btn()
+            self._layout_ai()
+            _save_settings()
+        side_btn.config(command=_toggle_side)
+        _show_side_btn()
         split = ttk.Frame(gal)
         split.pack(fill="both", expand=True, pady=(6, 0))
         # The selected picture, large, with what it was made from.
@@ -8795,21 +8818,67 @@ class CaptionApp:
                     return None
             return state["thumbs"][key]
 
+        def _stop_anim() -> None:
+            if state.get("anim_job"):
+                self.root.after_cancel(state["anim_job"])
+            state["anim_job"] = None
+
+        def _anim_tick() -> None:
+            """Play a GIF in the large preview (paused while the view is
+            hidden, the window minimized or another app is in front)."""
+            state["anim_job"] = None
+            frames = state.get("big_frames") or []
+            if len(frames) < 2 or not big.winfo_exists() or not big.winfo_ismapped():
+                return                       # view left: showing it again restarts
+            try:
+                hidden = self.root.state() == "iconic" or self.root.focus_displayof() is None
+            except (tk.TclError, KeyError):
+                hidden = False
+            if hidden:
+                state["anim_job"] = self.root.after(500, _anim_tick)
+                return
+            state["anim_i"] = (state.get("anim_i", 0) + 1) % len(frames)
+            photo, dur = frames[state["anim_i"]]
+            big.config(image=photo)
+            state["anim_job"] = self.root.after(dur, _anim_tick)
+
         def _show_big(path: Optional[str]) -> None:
-            state["big"] = None
-            if path:
+            _stop_anim()
+            state["big"], state["big_frames"], state["anim_i"] = None, [], 0
+            token = state["big_token"] = object()
+            box = (330, max(160, detail.winfo_height() - 150))
+            big.config(image="", text="" if path else "Nothing selected", foreground="#888",
+                       bg=self.root.cget("bg"))
+            if not path:
+                return
+
+            def _decode() -> None:
+                # Off the main thread: a long GIF takes a moment to decode.
+                frames = []
                 try:
                     with Image.open(path) as im:
                         n = getattr(im, "n_frames", 1)
-                        im.seek(n // 2 if n > 1 else 0)
-                        t = im.convert("RGB")
-                    t.thumbnail((330, max(160, detail.winfo_height() - 150)))
-                    state["big"] = ImageTk.PhotoImage(t)
+                        step = max(1, -(-n // 150))      # at most ~150 frames
+                        for i in range(0, n, step):
+                            im.seek(i)
+                            f = im.convert("RGB")
+                            f.thumbnail(box)
+                            dur = int(im.info.get("duration", 100) or 100)
+                            frames.append((f, max(20, dur) * step))
                 except Exception:
-                    pass
-            big.config(image=state["big"] or "", text="" if state["big"] else
-                       ("" if path else "Nothing selected"), foreground="#888",
-                       bg=self.root.cget("bg"))
+                    frames = frames[:1]
+
+                def _done() -> None:
+                    if state.get("big_token") is not token or not frames:
+                        return
+                    state["big_frames"] = [(ImageTk.PhotoImage(f), d) for f, d in frames]
+                    state["big"] = state["big_frames"][0][0]
+                    big.config(image=state["big"], text="")
+                    if len(state["big_frames"]) > 1:
+                        state["anim_job"] = self.root.after(state["big_frames"][0][1],
+                                                            _anim_tick)
+                _ui(_done)
+            threading.Thread(target=_decode, daemon=True).start()
 
         def _select(path: Optional[str]) -> None:
             state["selected"] = path
@@ -9267,7 +9336,8 @@ class CaptionApp:
                 "prompt": prompt_box.get("1.0", "end-1c"), "server_open": srv_open.get(),
                 "launch": launch["path"],
                 "sampler": "" if sampler_var.get() == "Auto" else sampler_var.get(),
-                "scheduler": "" if scheduler_var.get() == "Auto" else scheduler_var.get()})
+                "scheduler": "" if scheduler_var.get() == "Auto" else scheduler_var.get(),
+                "settings_hidden": self._ai_settings_hidden})
 
         def _connect(quiet: bool = False) -> None:
             backend, url = _backend(), url_var.get().strip()
@@ -9499,7 +9569,19 @@ class CaptionApp:
 
         # Keep the settings when the view is left (and when the app closes);
         # coming back picks up Write with AI's genre and any new pictures.
-        self._ai_on_hide = _save_settings
+        self._ai_on_hide = lambda: (_stop_anim(), _save_settings())
+
+        def _recolor() -> None:
+            """A theme switch: classic tk widgets don't follow ttk styles."""
+            c = themes.classic_colors(self._theme_name)
+            prompt_box.configure(bg=c["input_bg"], fg=c["fg"], insertbackground=c["fg"])
+            lora_list.configure(bg=c["input_bg"], fg=c["fg"])
+            for sf in (scroll, thumbs):
+                sf._match_bg()
+            for w in [big] + list(grid.winfo_children()):
+                if isinstance(w, tk.Label):
+                    w.configure(bg=c["bg"])
+        self._ai_recolor = _recolor
         self._ai_on_show = lambda: (_sync_genre_from_writer(), _refresh_gallery())
         _on_backend()
         _toggle_srv(flip=False)

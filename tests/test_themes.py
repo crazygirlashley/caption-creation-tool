@@ -24,7 +24,14 @@ class ThemeUpgradeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.bundle = os.path.join(self.tmp.name, "bundle")
         self.user = os.path.join(self.tmp.name, "user", "themes")
-        shutil.copytree(REPO_THEMES, os.path.join(self.bundle, "themes"))
+        # Only the shipped themes: a theme the user made in their repo copy
+        # (gitignored) isn't part of the bundle.
+        mine = {os.path.splitext(f)[0] for f in os.listdir(REPO_THEMES)
+                if f.endswith(".json") and os.path.splitext(f)[0] not in
+                themes._CORE_THEME_NAMES and f != "Basic.json"}
+        shutil.copytree(REPO_THEMES, os.path.join(self.bundle, "themes"),
+                        ignore=lambda _d, names: [n for n in names
+                                                  if any(n.startswith(m) for m in mine)])
         os.makedirs(self.user)
         self.saved = (themes.RESOURCE_DIR, themes._THEMES_DIR, themes._SETTINGS_PATH,
                       themes._palettes_cache)
