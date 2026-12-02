@@ -255,6 +255,11 @@ _WHATS_NEW = {
         ("Look and feel", [
             ("Text boxes", "caption, header, footer and AI boxes use the app's font instead of a "
              "typewriter font"),
+            ("Tidier", "scroll bars show only when there's something to scroll; Single-Frame "
+             "Preview shows only in the Caption Builder; a Find Online picture shows its site "
+             "in the status bar instead of a temp file name"),
+            ("Find Online start page", "before you search: your recent searches (and one from "
+             "your story) to click"),
         ]),
         ("Themes", [
             ("Backgrounds belong to themes", "Settings → Background is gone: each theme brings "
@@ -10622,6 +10627,7 @@ class CaptionApp:
         elif leaving == "ai" and self._ai_on_hide:
             self._ai_on_hide()
         self._shown_view = view
+        self._update_single_frame_visibility()
         for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
                             ("ai", self._ai_view), ("find", self._find_view)):
             if name != view:
@@ -11198,13 +11204,24 @@ class CaptionApp:
             messagebox.showerror("Load Error", "Failed to load the full file for export.")
         return ok
 
+    def _source_display_name(self, path: str) -> str:
+        """The status bar's name for the picture: its file name, or for a
+        Find Online download (a temp file) the site it came from."""
+        if path and path == getattr(self, "_temp_source_path", None):
+            from urllib.parse import urlparse
+            site = urlparse(getattr(self, "_image_source_url", None) or "").netloc
+            site = site[4:] if site.startswith("www.") else site
+            return "Picture from Find Online" + (f" ({site})" if site else "")
+        return os.path.basename(path)
+
     def _update_single_frame_visibility(self) -> None:
         """The Single-Frame Preview toggle only makes sense for animated sources.
         Uses winfo_manager() rather than winfo_ismapped() — the latter reflects
         actual on-screen mapping, which can read False even when packed (e.g.
         before the window is first drawn), causing a spurious re-pack/no-op."""
         packed = self._single_frame_check.winfo_manager() == "pack"
-        if self._is_anim:
+        # Only in the Caption Builder: the other views don't show the preview.
+        if self._is_anim and self._view_var.get() == "builder":
             if not packed:
                 self._single_frame_check.pack(side="left", padx=4, before=self._toolbar_sep)
         else:
@@ -11421,7 +11438,7 @@ class CaptionApp:
                 self._frames.append(img.convert("RGBA"))
                 self._durations.append(0)
 
-        name = os.path.basename(path)
+        name = self._source_display_name(path)
         if self._deferred_path:
             total = self._deferred_total_frames or len(self._frames)
             kind_word = "MP4" if self._deferred_kind == "mp4" else "GIF"
@@ -11500,9 +11517,11 @@ class CaptionApp:
             q = web_lookup.extract_keywords(self._get_caption_text())
             if q:
                 self._wl_query_var.set(q)
-        if not getattr(self, "_wl_blocks", None) and self._wl_query_var.get().strip() \
-                and self._wl_search_token is None:
-            self._wl_run_search(1)
+        if not getattr(self, "_wl_blocks", None) and self._wl_search_token is None:
+            if self._wl_query_var.get().strip():
+                self._wl_run_search(1)
+            else:
+                self._wl_show_empty_state()
 
     def _wl_build(self, win: ttk.Frame) -> None:
         self._wl_single_var = tk.BooleanVar(value=True)
@@ -11604,7 +11623,7 @@ class CaptionApp:
         ideas_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
         ideas_btn.config(command=lambda: self._wl_suggest(ideas_btn, ideas_box))
 
-        status_lbl = ttk.Label(win, text="Type what you're looking for and press Enter.",
+        status_lbl = ttk.Label(win, text="",
                                style="Muted.TLabel", padding=(0, 2), wraplength=900,
                                justify="left")
         status_lbl.pack(side="top", anchor="w")
@@ -11642,14 +11661,12 @@ class CaptionApp:
         self._wl_use_btn = ttk.Button(side, text="Use this picture  →",
                                       style="Accent.TButton", state="disabled",
                                       command=self._wl_use_previewed)
-        self._wl_use_btn.pack(fill="x", pady=(8, 0))
         tooltip(self._wl_use_btn, "Use it for this caption and go to the Caption Builder\n"
                                   "(or double-click a result).")
         self._wl_post_btn = ttk.Button(
             side, text="Open its post in the browser", style="Small.TButton",
             state="disabled", command=lambda: self._wl_prev and webbrowser.open(
                 self._wl_prev["post_url"]))
-        self._wl_post_btn.pack(fill="x", pady=(6, 0))
         results = ScrollFrame(main)
         results.pack(side="left", fill="both", expand=True)
         self._wl_results_scroll = results
@@ -11664,13 +11681,51 @@ class CaptionApp:
             self._wl_width = e.width if e is not None else 0
             if getattr(self, "_wl_reflow_job", None):
                 self.root.after_cancel(self._wl_reflow_job)
-            self._wl_reflow_job = self.root.after(120, self._wl_apply_filter_all)
+            self._wl_reflow_job = self.root.after(
+                120, lambda: self._wl_apply_filter_all() if self._wl_blocks
+                else self._wl_search_token is None and self._wl_show_empty_state())
         results.canvas.bind("<Configure>", _reflow, add="+")
 
+        self._wl_show_empty_state()
         search_btn.config(command=lambda: self._wl_run_search(1))
         entry.bind("<Return>", lambda _e: self._wl_run_search(1))
         prev_btn.config(command=lambda: self._wl_run_search(max(1, self._wl_page - 1)))
         next_btn.config(command=lambda: self._wl_run_search(self._wl_page + 1))
+
+    def _wl_show_empty_state(self) -> None:
+        """Before any search: what to do, and recent searches to click."""
+        f = self._wl_results_frame
+        for w in f.winfo_children():
+            w.destroy()
+        box = ttk.Frame(f, padding=(6, 24, 6, 6))
+        box.pack(anchor="w", fill="x")
+        ttk.Label(box, text="Find a picture or GIF to caption", style="Heading.TLabel").pack(
+            anchor="w")
+        ttk.Label(box, style="Muted.TLabel", wraplength=640, justify="left",
+                  text="Type what you're after above — hair, body, clothes, setting — and "
+                       "press Enter. Or start from one of these:").pack(anchor="w",
+                                                                       pady=(4, 10))
+        story_q = web_lookup.extract_keywords(self._get_caption_text())
+        recent = [q for q in recent_store.get("searches") if q != story_q][:12]
+        picks = (([("📖 From your story: " + story_q, story_q)] if story_q else [])
+                 + [(q, q) for q in recent])
+        if not picks:
+            ttk.Label(box, text="(Your recent searches will show up here.)",
+                      style="Muted.TLabel").pack(anchor="w")
+            return
+        row, used = None, 0
+        avail = max(300, self._wl_results_canvas.winfo_width() - 30)
+        for label, q in picks:
+            b = ttk.Button(box, text=label, style="Small.TButton",
+                           command=lambda q=q: self._wl_search_for(q))
+            need = b.winfo_reqwidth() + 8
+            if row is None or used + need > avail:
+                row = ttk.Frame(box)
+                row.pack(anchor="w", pady=(0, 6))
+                used = 0
+            b.pack(in_=row, side="left", padx=(0, 8))
+            b.lift()
+            used += need
 
     _WL_PICK_HINT = ("Click a result to see it large here.\n"
                      "Double-click one to use it straight away.")
@@ -11701,6 +11756,9 @@ class CaptionApp:
         self._wl_use_btn.config(state="disabled")
         self._wl_post_btn.config(state="normal" if post_url else "disabled")
         self._wl_big_title.config(text=title)
+        if not self._wl_use_btn.winfo_manager():
+            self._wl_use_btn.pack(fill="x", pady=(8, 0))
+            self._wl_post_btn.pack(fill="x", pady=(6, 0))
 
         def _work() -> None:
             try:
@@ -11740,8 +11798,8 @@ class CaptionApp:
         self._wl_prev = None                # the file now belongs to the caption
         self._wl_big.clear(self._WL_PICK_HINT)
         self._wl_big_title.config(text="")
-        self._wl_use_btn.config(state="disabled")
-        self._wl_post_btn.config(state="disabled")
+        self._wl_use_btn.pack_forget()
+        self._wl_post_btn.pack_forget()
         self._view_var.set("builder")
         self._apply_view()
         self._load_source(cur["path"], is_temp_download=True, source_url=cur["post_url"],

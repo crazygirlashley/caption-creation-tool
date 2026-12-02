@@ -168,9 +168,10 @@ class ScrollFrame(ttk.Frame):
         self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.inner = ttk.Frame(self.canvas)
         self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.bar.pack(side="right", fill="y")
+        self._bar_shown = True
         self.inner.bind("<Configure>", lambda _e: self.canvas.configure(
             scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
@@ -178,6 +179,17 @@ class ScrollFrame(ttk.Frame):
         self.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self._wheel))
         self.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
         self.after_idle(self._match_bg)
+
+    def _on_scroll(self, first, last) -> None:
+        """Show the scrollbar only when there's something to scroll."""
+        self.bar.set(first, last)
+        need = float(first) > 0.0 or float(last) < 1.0
+        if need != self._bar_shown:
+            self._bar_shown = need
+            if need:
+                self.bar.pack(side="right", fill="y", before=self.canvas)
+            else:
+                self.bar.pack_forget()
 
     def _match_bg(self) -> None:
         try:
