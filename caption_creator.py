@@ -259,8 +259,10 @@ _WHATS_NEW = {
              "writes, instead of a separate window; its Settings button opens the Settings page"),
             ("Section headings", "every Caption Builder tab is grouped under small headings "
              "(Title, Style, Picture, Framing, Censor…)"),
-            ("Line icons", "the toolbar and Settings use Windows' own line icons, tinted to "
-             "the theme, so they look the same size and weight in every theme"),
+            ("Line icons", "the toolbar, Settings and the Editor's AI tools use Windows' own "
+             "line icons, tinted to the theme (and faded when a button is off), so they look "
+             "the same size and weight in every theme"),
+            ("Editor scroll bar", "only shows when the story is longer than the page"),
             ("Settings page", "⚙ Settings opens a page instead of a menu and windows: pick a "
              "theme from previews, set up the AI writer and DeviantArt, and read What's new for "
              "any version. Esc or Back to work returns to what you were doing"),
@@ -864,7 +866,10 @@ _ICON_FONT_PATH = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts",
 # Windows' own line icons (Segoe MDL2 Assets), by what they're for.
 _GLYPHS = {"editor": 0xE70F, "builder": 0xEB9F, "ai": 0xE790, "find": 0xE721,
            "open": 0xED25, "save": 0xE74E, "settings": 0xE713, "back": 0xE72B,
-           "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734}
+           "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734,
+           "smooth": 0xE7E6, "shorten": 0xE8C6, "expand": 0xE710, "grammar": 0xE73E,
+           "spicy": 0xEB51, "match": 0xEB9F, "custom": 0xE8BD, "stop": 0xE711,
+           "sparkle": 0xE945}
 
 
 @functools.lru_cache(maxsize=128)
@@ -3682,15 +3687,18 @@ class CaptionApp:
         if normal is None:
             return                          # no icon font: the plain text stays
         selected = _glyph_image(key, hi)
+        pal = themes.get_palettes().get(self._theme_name) or {}
+        muted = _glyph_image(key, _hex(pal.get("muted_fg", "#9a9a9a"), "#9a9a9a"))
         cache = self.__dict__.setdefault("_icon_cache", {})
         imgs = []
-        for img in (normal, selected):
+        for img in (normal, selected, muted):
             k = id(img)
             if k not in cache:
                 cache[k] = ImageTk.PhotoImage(img)
             imgs.append(cache[k])
         widget.configure(text="  " + text, compound="left",
-                         image=(imgs[0], "selected", imgs[1], "pressed", imgs[1]))
+                         image=(imgs[0], "disabled", imgs[2], "selected", imgs[1],
+                                "pressed", imgs[1]))
 
     def _retint_icons(self) -> None:
         for widget, key, text, accent in getattr(self, "_icon_widgets", []):
@@ -10652,7 +10660,15 @@ class CaptionApp:
         self._editor_box.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(text_frame, orient="vertical", command=self._editor_box.yview)
         scroll.grid(row=0, column=1, sticky="ns")
-        self._editor_box.configure(yscrollcommand=scroll.set)
+
+        def _yscroll(first, last) -> None:
+            # Only shown when the story is longer than the box.
+            scroll.set(first, last)
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                scroll.grid_remove()
+            else:
+                scroll.grid()
+        self._editor_box.configure(yscrollcommand=_yscroll)
         self._editor_box.bind("<KeyRelease>", lambda _e: self._schedule_editor_sync())
         self._editor_box.bind("<<Paste>>", lambda _e: self.root.after(10, self._schedule_editor_sync),
                               add="+")
@@ -10670,13 +10686,14 @@ class CaptionApp:
         ed.tag_lower("wall")
         ed.bind("<Configure>", lambda _e: self._layout_editor())
 
-        ttk.Label(side, text="✨ AI writing", style="Heading.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 6))
+        self._iconize(ttk.Label(side, text="✨ AI writing", style="Heading.TLabel"),
+                      "sparkle", "AI writing").grid(row=0, column=0, sticky="w", pady=(0, 6))
         ai = ttk.Frame(side, style="Card.TFrame", padding=10)
         ai.grid(row=1, column=0, sticky="ew")
         ai.columnconfigure(0, weight=1)
-        tooltip(ttk.Button(ai, text="✍  Write a story from a prompt…", style="Accent.TButton",
-                           command=self._open_ai_writer),
+        tooltip(self._iconize(ttk.Button(ai, text="✍  Write a story from a prompt…",
+                                         style="Accent.TButton", command=self._open_ai_writer),
+                              "writer", "Write a story from a prompt…", accent=True),
                 "Describe the story and your local AI model writes it here"
                 ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
         self._editor_ai_buttons = []
@@ -10695,13 +10712,15 @@ class CaptionApp:
                    for key, (label, _i) in ai_writer.EDIT_ACTIONS.items()]
         actions.append(("custom", "💬  Custom instruction…"))
         for i, (key, label) in enumerate(actions, start=1):
-            btn = tooltip(ttk.Button(ai, text=label, command=lambda k=key: self._run_ai_edit(k)),
-                          tips.get(key, ""))
+            btn = tooltip(self._iconize(
+                ttk.Button(ai, text=label, command=lambda k=key: self._run_ai_edit(k)),
+                key, label.split(None, 1)[1]), tips.get(key, ""))
             btn.grid(row=i, column=0, sticky="ew", pady=2)
             self._editor_ai_buttons.append(btn)
-        self._editor_stop_btn = ttk.Button(ai, text="■  Stop", state="disabled",
-                                           command=lambda: self._ai_edit_cancel and
-                                           self._ai_edit_cancel.set())
+        self._editor_stop_btn = self._iconize(
+            ttk.Button(ai, text="■  Stop", state="disabled",
+                       command=lambda: self._ai_edit_cancel and self._ai_edit_cancel.set()),
+            "stop", "Stop")
         self._editor_stop_btn.grid(row=len(actions) + 1, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(ai, text="Tip: select text first to change only that part. Ctrl+Z undoes "
                            "any AI change.", style="CardMuted.TLabel", wraplength=290).grid(
@@ -10710,8 +10729,8 @@ class CaptionApp:
                         style="Card.TCheckbutton", command=self._run_spellcheck).grid(
             row=len(actions) + 3, column=0, sticky="w", pady=(6, 0))
 
-        ttk.Label(side, text="🖼 On the image", style="Heading.TLabel").grid(
-            row=2, column=0, sticky="w", pady=(14, 6))
+        self._iconize(ttk.Label(side, text="🖼 On the image", style="Heading.TLabel"),
+                      "match", "On the image").grid(row=2, column=0, sticky="w", pady=(14, 6))
         pv = ttk.Frame(side, style="Card.TFrame", padding=10)
         pv.grid(row=3, column=0, sticky="ew")
         pv.columnconfigure(0, weight=1)
@@ -10721,9 +10740,10 @@ class CaptionApp:
         row = ttk.Frame(pv, style="Card.TFrame")
         row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         row.columnconfigure((0, 1), weight=1)
-        ttk.Button(row, text="📂 Open…", command=self._open).grid(row=0, column=0, sticky="ew")
-        ttk.Button(row, text="🔎 Find online…", command=self._web_lookup).grid(
-            row=0, column=1, sticky="ew", padx=(6, 0))
+        self._iconize(ttk.Button(row, text="📂 Open…", command=self._open),
+                      "open", "Open…").grid(row=0, column=0, sticky="ew")
+        self._iconize(ttk.Button(row, text="🔎 Find online…", command=self._web_lookup),
+                      "find", "Find online…").grid(row=0, column=1, sticky="ew", padx=(6, 0))
         ttk.Button(pv, text="Continue in Caption Builder  →", style="Accent.TButton",
                    command=lambda: (self._view_var.set("builder"), self._apply_view())).grid(
             row=2, column=0, sticky="ew", pady=(8, 0))
