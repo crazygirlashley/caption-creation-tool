@@ -258,6 +258,9 @@ _WHATS_NEW = {
             ("Settings page", "⚙ Settings opens a page instead of a menu and windows: pick a "
              "theme from previews, set up the AI writer and DeviantArt, and read What's new for "
              "any version. Esc or Back to work returns to what you were doing"),
+            ("Caption Builder panel", "every settings tab scrolls, so a short window no longer "
+             "cuts off the last settings (Stroke Width and Color were out of reach at the usual "
+             "size); the Caption tab is grouped under Look, Layout and Outline"),
             ("Text boxes", "caption, header, footer and AI boxes use the app's font instead of a "
              "typewriter font"),
             ("Tidier", "scroll bars show only when there's something to scroll; Single-Frame "
@@ -3811,34 +3814,39 @@ class CaptionApp:
 
         # Tab 1: Caption — or, in the Text Boxes format, Text (the two swap;
         # see _update_overlay_mode)
-        cap_tab = ttk.Frame(nb, padding=10)
-        nb.add(cap_tab, text="Caption")
-        self._build_caption_tab(cap_tab)
-        self._cap_tab = cap_tab
-        self._tb_tab = ttk.Frame(nb, padding=10)
-        nb.insert(0, self._tb_tab, text="Text")
-        self._build_text_boxes_tab(self._tb_tab)
+        # Each tab scrolls (a short window used to cut the Caption tab off
+        # after a few settings): the tab is the outer frame, its settings go
+        # in an inner frame on a ScrollFrame.
+        def _tab(text: str, insert_first: bool = False):
+            outer = ttk.Frame(nb)
+            if insert_first:
+                nb.insert(0, outer, text=text)
+            else:
+                nb.add(outer, text=text)
+            sf = ScrollFrame(outer)
+            sf.pack(fill="both", expand=True)
+            inner = ttk.Frame(sf.inner, padding=10)
+            inner.pack(fill="both", expand=True)
+            self._tab_scrolls.append(sf)
+            return outer, inner
+
+        self._tab_scrolls: list = []
+        # Tab 1: Caption — or, in the Text Boxes format, Text (the two swap;
+        # see _update_overlay_mode)
+        self._cap_tab, cap_inner = _tab("Caption")
+        self._build_caption_tab(cap_inner)
+        self._tb_tab, tb_inner = _tab("Text", insert_first=True)
+        self._build_text_boxes_tab(tb_inner)
         nb.hide(self._tb_tab)
 
         # Tab 2: X-Change Header
-        xc_tab = ttk.Frame(nb, padding=10)
-        nb.add(xc_tab, text="Header")
-        self._build_xchange_tab(xc_tab)
-
+        self._build_xchange_tab(_tab("Header")[1])
         # Tab 3: Footer
-        ftr_tab = ttk.Frame(nb, padding=10)
-        nb.add(ftr_tab, text="Footer")
-        self._build_footer_tab(ftr_tab)
-
+        self._build_footer_tab(_tab("Footer")[1])
         # Tab 4: Watermark
-        wm_tab = ttk.Frame(nb, padding=10)
-        nb.add(wm_tab, text="Watermark")
-        self._build_watermark_tab(wm_tab)
-
+        self._build_watermark_tab(_tab("Watermark")[1])
         # Tab 5: Image framing
-        img_tab = ttk.Frame(nb, padding=10)
-        nb.add(img_tab, text="Image")
-        self._build_image_tab(img_tab)
+        self._build_image_tab(_tab("Image")[1])
 
         # (AI Art is its own view now, beside Editor and Caption Builder —
         # see _build_ai_view.)
@@ -3927,6 +3935,18 @@ class CaptionApp:
         # font happens on Enter instead (see _commit above).
         combo.bind("<FocusOut>", _reset_values)
 
+    @staticmethod
+    def _panel_section(f: ttk.Frame, r: int, title: str) -> int:
+        """A small section heading with a rule, across a settings grid;
+        returns the next free row."""
+        row = ttk.Frame(f)
+        row.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(12, 2))
+        ttk.Label(row, text=title.upper(), style="Muted.TLabel",
+                  font=("Segoe UI", 8, "bold")).pack(side="left")
+        ttk.Separator(row, orient="horizontal").pack(side="left", fill="x", expand=True,
+                                                     padx=(8, 0), pady=(2, 0))
+        return r + 1
+
     def _build_caption_tab(self, f: ttk.Frame) -> None:
         f.columnconfigure(1, weight=1)
         r = 0
@@ -3962,6 +3982,7 @@ class CaptionApp:
         self._chat_frame.grid_remove()
         r += 2  # caption box + the Write with AI button below it
 
+        r = self._panel_section(f, r, "Look")
         ttk.Label(f, text="Page BG Color:").grid(row=r, column=0, sticky="w", pady=4)
         bg_row = ttk.Frame(f)
         bg_row.grid(row=r, column=1, sticky="w", padx=6)
@@ -4022,6 +4043,7 @@ class CaptionApp:
                    command=self._story_image_dialog).pack(side="left", padx=(8, 0))
         r += 1
 
+        r = self._panel_section(f, r, "Layout")
         self._align_label = ttk.Label(f, text="Alignment:")
         self._align_label.grid(row=r, column=0, sticky="w", pady=4)
         self._align_row = ttk.Frame(f)
@@ -4081,6 +4103,7 @@ class CaptionApp:
                     width=7).grid(row=r, column=1, sticky="w", padx=6)
         r += 1
 
+        r = self._panel_section(f, r, "Outline")
         self._stroke_width_label = ttk.Label(f, text="Stroke Width:")
         self._stroke_width_label.grid(row=r, column=0, sticky="w", pady=4)
         self._stroke_width_spin = ttk.Spinbox(f, from_=0, to=20, textvariable=self._stroke_width_var,
@@ -7357,6 +7380,9 @@ class CaptionApp:
         self._canvas.configure(bg=themes.accent(name)["canvas"])
         if getattr(self, "_ai_recolor", None):
             self._ai_recolor()
+        for sf in getattr(self, "_tab_scrolls", []) + [getattr(self, "_settings_scroll", None)]:
+            if sf is not None:
+                sf._match_bg()
         if getattr(self, "_wl_big", None) is not None:
             self._wl_big.configure(bg=colors["bg"])
             self._wl_results_scroll._match_bg()
