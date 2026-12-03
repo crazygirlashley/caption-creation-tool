@@ -877,7 +877,7 @@ _GLYPHS = {"editor": 0xE70F, "builder": 0xEB9F, "ai": 0xE790, "find": 0xE721,
            "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734,
            "smooth": 0xE7E6, "shorten": 0xE8C6, "expand": 0xE710, "grammar": 0xE73E,
            "spicy": 0xEB51, "match": 0xEB9F, "custom": 0xE8BD, "stop": 0xE711,
-           "sparkle": 0xE945, "file": 0xE8A5}
+           "sparkle": 0xE945, "file": 0xE8A5, "keys": 0xE765}
 
 
 @functools.lru_cache(maxsize=128)
@@ -4967,11 +4967,15 @@ class CaptionApp:
                         (0 if self._text_boxes else None))
         self._safe_refresh(debounce_ms=0)
 
-    def _tb_undo(self, _event=None) -> str:
+    def _tb_undo(self, _event=None) -> Optional[str]:
+        if not self._overlay_mode():
+            return None             # not text boxes: the style undo (bind_all) has it
         self._tb_restore(self._tb_undo_stack, self._tb_redo_stack)
         return "break"
 
-    def _tb_redo(self, _event=None) -> str:
+    def _tb_redo(self, _event=None) -> Optional[str]:
+        if not self._overlay_mode():
+            return None
         self._tb_restore(self._tb_redo_stack, self._tb_undo_stack)
         return "break"
 
@@ -6138,7 +6142,42 @@ class CaptionApp:
         self._open_settings_page(getattr(self, "_settings_page", "look"))
 
     _SETTINGS_PAGES = (("look", "🎨  Look & theme"), ("ai", "✍  AI writer"),
-                       ("da", "🖼  DeviantArt"), ("whatsnew", "✨  What's new"))
+                       ("da", "🖼  DeviantArt"), ("keys", "⌨  Keyboard shortcuts"),
+                       ("whatsnew", "✨  What's new"))
+
+    # Keyboard shortcuts, by where they work (the Settings page lists these).
+    _SHORTCUTS = (
+        ("Anywhere", (
+            ("Ctrl+1 / 2 / 3 / 4", "Editor / Caption Builder / AI Art / Find Online"),
+            ("Ctrl+O", "Open a picture, GIF or video"),
+            ("Ctrl+S", "Save the captioned picture"),
+            ("Ctrl+Shift+O", "Open a project"),
+            ("Ctrl+Shift+S", "Save the project"),
+            ("Ctrl+Shift+N", "Next part of the series"),
+            ("Ctrl+Z  (outside text)", "Undo a style change"),
+            ("Ctrl+Y  (outside text)", "Redo a style change"),
+            ("Ctrl+/", "This list"),
+            ("Esc", "Leave Settings"),
+        )),
+        ("Writing", (
+            ("Ctrl+Z / Ctrl+Y", "Undo / redo typing and AI changes"),
+            ("Ctrl+Enter", "Write (in Write with AI) / Make it (AI Art)"),
+            ("Select text first", "AI edits change only the selected part"),
+        )),
+        ("Caption Builder preview", (
+            ("Drag", "Move the picture (or a text box / censor box)"),
+            ("Ctrl + scroll", "Zoom the picture"),
+            ("Del", "Delete the selected text box or censor box"),
+            ("Ctrl+D / Ctrl+C / Ctrl+V", "Duplicate / copy / paste a text box"),
+        )),
+        ("AI Art gallery", (
+            ("Arrow keys", "Move between pictures"),
+            ("Enter / double-click", "Use the picture for this caption"),
+            ("Ctrl+click", "Pick pictures to compare (up to 4)"),
+            ("Del", "Delete the selected picture"),
+            ("Right-click", "More options"),
+        )),
+    )
 
     def _open_settings_page(self, page: str) -> None:
         if self._view_var.get() != "settings":
@@ -6168,7 +6207,8 @@ class CaptionApp:
         ttk.Label(nav, text="⚙  Settings", style="Heading.TLabel").pack(anchor="w",
                                                                        pady=(0, 10))
         self._settings_page_var = tk.StringVar(value="look")
-        icons = {"look": "look", "ai": "writer", "da": "da", "whatsnew": "whatsnew"}
+        icons = {"look": "look", "ai": "writer", "da": "da", "keys": "keys",
+                 "whatsnew": "whatsnew"}
         for key, label in self._SETTINGS_PAGES:
             rb = ttk.Radiobutton(nav, text=label, value=key, variable=self._settings_page_var,
                                  style="Nav.Toolbutton",
@@ -6209,7 +6249,8 @@ class CaptionApp:
         page_box = ttk.Frame(body, padding=(0, 0, 16, 16))
         page_box.pack(fill="both", expand=True, anchor="nw")
         {"look": self._settings_look_page, "ai": self._settings_ai_page,
-         "da": self._settings_da_page, "whatsnew": self._settings_whats_new_page}.get(
+         "da": self._settings_da_page, "keys": self._settings_keys_page,
+         "whatsnew": self._settings_whats_new_page}.get(
             page, self._settings_look_page)(page_box)
 
     @staticmethod
@@ -6308,6 +6349,23 @@ class CaptionApp:
             "Register an app at deviantart.com/developers to get a Client ID. Set its OAuth2 "
             f"redirect URI to exactly http://127.0.0.1:{da_client.REDIRECT_PORT} (DeviantArt "
             "needs an exact match, port included).")).pack(anchor="w", pady=(10, 0))
+
+    def _settings_keys_page(self, parent) -> None:
+        self._settings_heading(parent, "Keyboard shortcuts",
+                               "Press Ctrl+/ anywhere to come back to this list.")
+        fam = themes._ui_family()
+        cols = ttk.Frame(parent)
+        cols.pack(anchor="w", fill="x")
+        for i, (group, rows) in enumerate(self._SHORTCUTS):
+            box = ttk.Frame(cols)
+            box.grid(row=i // 2, column=i % 2, sticky="nw", padx=(0, 40), pady=(0, 20))
+            ttk.Label(box, text=group.upper(), style="Muted.TLabel",
+                      font=(fam, 8, "bold")).grid(row=0, column=0, columnspan=2, sticky="w",
+                                                  pady=(0, 6))
+            for r, (keys, what) in enumerate(rows, start=1):
+                ttk.Label(box, text=keys, font=(fam, 9, "bold"), style="Card.TLabel",
+                          padding=(8, 2)).grid(row=r, column=0, sticky="w", pady=2)
+                ttk.Label(box, text=what).grid(row=r, column=1, sticky="w", padx=(12, 0))
 
     def _settings_whats_new_page(self, parent) -> None:
         versions = sorted(_WHATS_NEW, key=_version_key, reverse=True)
@@ -11485,6 +11543,9 @@ class CaptionApp:
         for key, action in bindings:
             self.root.bind_all(key, lambda _e, a=action: a())
             self.root.bind_class("Text", key, lambda _e, a=action: (a(), "break")[1])
+        self.root.bind_all("<Control-slash>", lambda _e: self._open_settings_page("keys"))
+        self.root.bind_all("<Control-z>", lambda e: self._on_style_undo_key(e, True))
+        self.root.bind_all("<Control-y>", lambda e: self._on_style_undo_key(e, False))
         # Ctrl+1 / 2 / 3 / 4: Editor, Caption Builder, AI Art, Find Online.
         for n, view in (("1", "editor"), ("2", "builder"), ("3", "ai"), ("4", "find")):
             self.root.bind_all(f"<Control-Key-{n}>",
@@ -13348,6 +13409,7 @@ class CaptionApp:
 
     def _safe_refresh(self, debounce_ms: int = 400) -> None:
         """Validate vars, show 1-frame preview immediately, schedule full GIF rebuild."""
+        self._schedule_style_snapshot()
         try:
             self._size_var.get()
             self._width_var.get()
@@ -15286,7 +15348,101 @@ class CaptionApp:
             recent_store.add("projects", path)
         log.info("PROJECT_OPEN  %s", os.path.basename(path))
 
-    def _apply_project(self, data: dict) -> None:
+    # ------------------------------------------------------------------
+    # Style undo / redo — Ctrl+Z / Ctrl+Y outside the text boxes undo the
+    # last changes to the look (fonts, colors, layout, framing, boxes…).
+    # A snapshot (the project, minus its text) is taken a moment after each
+    # change; the caption text keeps its own undo in its box.
+    # ------------------------------------------------------------------
+    _STYLE_UNDO_MAX = 60
+    _TEXT_KEYS = ("caption", "chat_messages", "series", "long_story", "source", "source_rel",
+                  "source_url", "image_url")
+
+    def _style_snapshot(self) -> Optional[dict]:
+        if not self._frames:
+            return None
+        # (A Find Online download is copied beside a saved project; not here.)
+        temp, self._temp_source_path = self._temp_source_path, None
+        try:
+            data = self._project_dict(os.path.join(tempfile.gettempdir(), "undo.ccproj"),
+                                      quiet=True)
+        finally:
+            self._temp_source_path = temp
+        if data is None:
+            return None
+        for k in self._TEXT_KEYS:
+            data.pop(k, None)
+        fs = dict(data.get("format_settings") or {})
+        fs.pop("header_text", None)
+        fs.pop("footer_text", None)
+        data["format_settings"] = fs
+        return data
+
+    def _schedule_style_snapshot(self) -> None:
+        if getattr(self, "_style_restoring", False):
+            return
+        job = getattr(self, "_style_snap_job", None)
+        if job:
+            self.root.after_cancel(job)
+        self._style_snap_job = self.root.after(700, self._record_style_snapshot)
+
+    def _record_style_snapshot(self) -> None:
+        self._style_snap_job = None
+        try:
+            snap = self._style_snapshot()
+        except Exception:
+            log.exception("STYLE_SNAPSHOT_ERROR")
+            return
+        if snap is None:
+            return
+        key = json.dumps(snap, sort_keys=True, default=str)
+        last = getattr(self, "_style_last", None)
+        if last is not None and last[0] == key:
+            return
+        if last is not None and last[2] == self._source_path:
+            undo = self.__dict__.setdefault("_style_undo", [])
+            undo.append(last)
+            del undo[:-self._STYLE_UNDO_MAX]
+            self._style_redo = []
+        elif last is not None:
+            self._style_undo, self._style_redo = [], []   # a new picture: start over
+        self._style_last = (key, snap, self._source_path)
+
+    def _style_step(self, back: bool) -> None:
+        src = self.__dict__.setdefault("_style_undo" if back else "_style_redo", [])
+        dst = self.__dict__.setdefault("_style_redo" if back else "_style_undo", [])
+        if not src:
+            self._toast("Nothing to undo" if back else "Nothing to redo", ms=1500)
+            return
+        target = src.pop()
+        if getattr(self, "_style_last", None) is not None:
+            dst.append(self._style_last)
+        self._style_restoring = True
+        try:
+            self._apply_project(target[1], style_only=True)
+        except Exception:
+            log.exception("STYLE_UNDO_ERROR")
+        finally:
+            self.root.after(800, lambda: setattr(self, "_style_restoring", False))
+        self._style_last = target
+        self._status.config(text=("Undid" if back else "Redid") + " a style change "
+                                 f"({len(self._style_undo)} more to undo)")
+
+    def _on_style_undo_key(self, event, back: bool):
+        w = event.widget
+        cls = w.winfo_class() if hasattr(w, "winfo_class") else ""
+        if cls in ("Text", "Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox"):
+            return None                       # their own undo (or none)
+        if self._view_var.get() != "builder":
+            return None
+        self._style_step(back)
+        return "break"
+
+    def _apply_project(self, data: dict, style_only: bool = False) -> None:
+        """Apply a project. style_only (style undo / redo): the look only —
+        the caption, title and footer text, series, long story and before
+        picture stay as they are, and the snapshot replaces the format's
+        working settings instead of being added as "<format> (project)"."""
         # Before the format is applied, so a Text Boxes project keeps its own.
         self._text_boxes = [dict(b) for b in data.get("text_boxes") or []]
         self._censors = [dict(c) for c in data.get("censors") or []]
@@ -15301,6 +15457,21 @@ class CaptionApp:
                 settings.update(name=fmt, layout="vertical")
         if twin or (settings and settings.get("layout") != "overlay"):
             self._vertical_var.set(bool(twin) or settings.get("layout") == "vertical")
+        if style_only:
+            settings["header_text"] = self._header_text_box.get("1.0", "end-1c")
+            settings["footer_text"] = self._footer_text_box.get("1.0", "end-1c")
+            saved = self._formats.get(fmt)
+            self._formats[fmt] = settings          # read by _on_format_change
+            try:
+                if self._format_var.get() == fmt:
+                    self._on_format_change()
+                else:
+                    self._format_var.set(fmt)
+            finally:
+                if saved is not None:
+                    self._formats[fmt] = saved
+            self._apply_project_rest(data, style_only=True)
+            return
         if settings:
             # Use the project's own snapshot of the format; if a format by
             # that name exists with different settings, keep both.
@@ -15335,6 +15506,10 @@ class CaptionApp:
         if data.get("chat_messages"):
             self._chat_messages = [dict(m) for m in data["chat_messages"]]
             self._rebuild_chat_rows()
+        self._apply_project_rest(data)
+
+    def _apply_project_rest(self, data: dict, style_only: bool = False) -> None:
+        """The part of _apply_project after the format and the text."""
         self._chat_bubble_var.set(data.get("bubble_color", "blue"))
         if data.get("font_size") is not None:
             self._size_var.set(data["font_size"])
@@ -15356,6 +15531,11 @@ class CaptionApp:
         self._wm_pos_var.set(_WM_POS_LABEL.get(data.get("watermark_pos", "bl"), "Bottom left"))
         self._wm_opacity_var.set(int(data.get("watermark_opacity", 100)))
         ba = data.get("before_after") or {}
+        if style_only:
+            self._ba_layout_var.set(ba.get("layout") or "Side by side")
+            self._ba_label_size_var.set(round(float(ba.get("label_size", 28))))
+            self._safe_refresh(debounce_ms=0)
+            return
         before = getattr(self, "_project_before", "") or ""
         self._before_path = before
         self._before_name_lbl.config(text=_short_path(os.path.basename(before), 28)
