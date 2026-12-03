@@ -354,6 +354,51 @@ class BatchTests(unittest.TestCase):
         APP._set_series(None)
 
 
+class PostingQueueTests(unittest.TestCase):
+    def test_time_parsing_and_due_order(self):
+        import caption_creator as cc
+        self.assertIsNone(cc._parse_post_time("tomorrow"))
+        t = cc._parse_post_time("2026-12-24  20:00")
+        self.assertEqual(time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), "2026-12-24 20:00")
+        q = [{"id": "a", "when": 50, "status": "waiting"},
+             {"id": "b", "when": 10, "status": "posted"},
+             {"id": "c", "when": 20, "status": "waiting"},
+             {"id": "d", "when": 999, "status": "waiting"}]
+        self.assertEqual(cc._da_queue_due(q, 100)["id"], "c")
+        self.assertIsNone(cc._da_queue_due(q, 5))
+
+    def test_a_due_post_is_uploaded_and_published(self):
+        import caption_creator as cc
+        import da_client
+        qdir = os.path.join(TMP.name, "da_queue")
+        f = os.path.join(TMP.name, "post.png")
+        from PIL import Image
+        Image.new("RGB", (40, 40), "pink").save(f)
+        sent = []
+        with mock.patch.object(cc, "_DA_QUEUE_DIR", qdir),                 mock.patch.object(da_client, "load_client_id", lambda: "cid"),                 mock.patch.object(da_client, "da_ensure_silent_token", lambda c: "tok"),                 mock.patch.object(da_client, "da_stash_submit",
+                                  lambda tok, path, title, **k: sent.append((path, title, k))
+                                  or "stack1"),                 mock.patch.object(da_client, "da_stash_publish",
+                                  lambda tok, sid, opts: "https://example.invalid/art/1"):
+            APP._da_pub_options = {"tags": ["tg", "caption"], "mature": True}
+            APP._da_queue_add(f, "Queued one", "desc", time.time() - 5)
+            q = APP._da_queue()
+            self.assertEqual([x["status"] for x in q], ["waiting"])
+            self.assertTrue(q[0]["file"].startswith(qdir))
+            APP._da_queue_window()
+            _pump(0.2)
+            self.assertEqual(len(APP._da_queue_win.winfo_children()[0].winfo_children()[1]
+                                 .get_children()), 1)
+            APP._da_queue_post(q[0]["id"])
+            _wait_for(lambda: APP._da_queue()[0]["status"] == "posted", 10)
+        item = APP._da_queue()[0]
+        self.assertEqual(item["url"], "https://example.invalid/art/1")
+        self.assertEqual(sent[0][1], "Queued one")
+        self.assertEqual(sent[0][2]["tags"], ["tg", "caption"])
+        self.assertFalse(os.path.exists(item["file"]))
+        APP._da_queue_win.destroy()
+        recent_store.set_setting("da_queue", [])
+
+
 class BusyBarAndScrollTests(unittest.TestCase):
     def test_busy_bar_follows_long_jobs(self):
         APP._export_in_progress = True

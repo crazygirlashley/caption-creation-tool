@@ -80,3 +80,4 @@ author_profiles.json
 title_archive.json
 # Common DeviantArt tags for tag suggestions (cache)
 da_common_tags.json
+da_queue/

@@ -1809,6 +1809,30 @@ def _series_title(series: dict) -> str:
     return " ".join(title.split())
 
 
+_DA_QUEUE_DIR = os.path.join(BASE_DIR, "da_queue")
+_POST_TIME_FMT = "%Y-%m-%d %H:%M"
+
+
+def _da_default_post_time() -> str:
+    """Tomorrow at 20:00 — a usual evening posting time."""
+    t = time.localtime(time.time() + 86400)
+    return time.strftime("%Y-%m-%d 20:00", t)
+
+
+def _parse_post_time(text: str) -> Optional[float]:
+    """'YYYY-MM-DD HH:MM' (local time) -> epoch seconds, or None."""
+    try:
+        return time.mktime(time.strptime(" ".join(text.split()), _POST_TIME_FMT))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _da_queue_due(queue: list, now: float) -> Optional[dict]:
+    """The earliest waiting post whose time has come (None if none)."""
+    due = [q for q in queue if q.get("status") == "waiting" and q.get("when", 0) <= now]
+    return min(due, key=lambda q: q["when"]) if due else None
+
+
 def _safe_filename(name: str) -> str:
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")
     return name or "Untitled"
@@ -3725,6 +3749,7 @@ class CaptionApp:
         self._busy_bar = BusyBar(self.root)
         self._busy_on = False
         self.root.after(1000, self._busy_poll)
+        self.root.after(15000, self._da_queue_poll)
         # Anchored to the far right regardless of how many left-packed
         # buttons precede it — DA Settings and the theme picker live here
         # now instead of as standalone toolbar buttons.
@@ -15028,9 +15053,33 @@ class CaptionApp:
             ttk.Radiobutton(fmt_row, text="GIF", variable=fmt_var,
                             value="gif").pack(side="left")
 
+        when_row = ttk.Frame(dlg)
+        when_row.pack(fill="x", padx=12, pady=(0, 8))
+        when_var = tk.StringVar(value="now")
+        later_var = tk.StringVar(value=_da_default_post_time())
+        ttk.Label(when_row, text="When:").pack(side="left")
+        ttk.Radiobutton(when_row, text="Now", value="now", variable=when_var).pack(
+            side="left", padx=(8, 4))
+        ttk.Radiobutton(when_row, text="Post later at", value="later",
+                        variable=when_var).pack(side="left")
+        later_entry = tooltip(ttk.Entry(when_row, textvariable=later_var, width=17),
+                              "YYYY-MM-DD HH:MM, your time. It's posted to your gallery\n"
+                              "then if Caption Creator is open — or as soon as it's next\n"
+                              "opened. See File → DeviantArt posting queue.")
+        later_entry.pack(side="left", padx=(6, 0))
+        later_entry.bind("<FocusIn>", lambda _e: when_var.set("later"))
+
         result: list = [None]
 
         def _ok():
+            post_at = None
+            if when_var.get() == "later":
+                post_at = _parse_post_time(later_var.get())
+                if post_at is None:
+                    messagebox.showwarning("Post later", "Write the time as YYYY-MM-DD HH:MM "
+                                           "(for example 2026-12-24 20:00).", parent=dlg)
+                    later_entry.focus_set()
+                    return
             title = title_entry.get().strip()
             if not title:
                 messagebox.showwarning("Title Required", "Please enter a title.", parent=dlg)
@@ -15071,6 +15120,8 @@ class CaptionApp:
                                         "add_watermark", "license", "location_tag",
                                         "stash_stack", "link_original")}
                 | {"folders": picked, "more_open": extra_open.get()})
+            if post_at is not None:
+                options["_post_at"] = post_at
             result[0] = (title, description, fmt_var.get(), options)
             dlg.destroy()
 
@@ -15126,6 +15177,7 @@ class CaptionApp:
             return
         title, description, upload_format, self._da_pub_options = prompt
         self._story_title = title
+        post_at = self._da_pub_options.pop("_post_at", None)
 
         self._da_in_progress = True
 
@@ -15168,7 +15220,10 @@ class CaptionApp:
                 self._status.config(text=base_status)
                 self._record_used(f"DeviantArt: {title}")
                 if self._confirm_oversized_upload(tmp_path):
-                    self._start_da_upload(client_id, tmp_path, title, description)
+                    if post_at is not None:
+                        self._da_queue_add(tmp_path, title, description, post_at)
+                    else:
+                        self._start_da_upload(client_id, tmp_path, title, description)
 
             def _on_export_error() -> None:
                 self._status.config(text=base_status)
@@ -15201,7 +15256,11 @@ class CaptionApp:
             return
         self._status.config(text=base_status)
         if self._confirm_oversized_upload(tmp_path):
-            self._start_da_upload(client_id, tmp_path, title, description)
+            if post_at is not None:
+                self._record_used(f"DeviantArt: {title}")
+                self._da_queue_add(tmp_path, title, description, post_at)
+            else:
+                self._start_da_upload(client_id, tmp_path, title, description)
 
     def _start_da_upload(self, client_id: str, tmp_path: str, title: str, description: str) -> None:
         """Upload the already-rendered tmp_path to Sta.sh as a private
@@ -15325,6 +15384,195 @@ class CaptionApp:
         pub_btn = ttk.Button(btn_row, text="Publish to Gallery", command=_publish)
         pub_btn.pack(side="left", padx=(0, 8))
         ttk.Button(btn_row, text="Close", command=dlg.destroy).pack(side="left")
+
+    # ------------------------------------------------------------------
+    # Posting queue — "Post later" in Send to DeviantArt. The rendered file
+    # waits in da_queue/; when its time comes (and the app is open) it's
+    # uploaded to Sta.sh and published to the gallery with its options.
+    # ------------------------------------------------------------------
+    def _da_queue(self) -> list:
+        return [dict(q) for q in (recent_store.get_setting("da_queue", []) or [])]
+
+    def _da_queue_save(self, queue: list) -> None:
+        recent_store.set_setting("da_queue", queue)
+        win = getattr(self, "_da_queue_win", None)
+        if win is not None and win.winfo_exists():
+            win._fill()
+
+    def _da_queue_add(self, tmp_path: str, title: str, description: str,
+                      when: float) -> None:
+        self._da_in_progress = False
+        os.makedirs(_DA_QUEUE_DIR, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        dest = os.path.join(_DA_QUEUE_DIR, f"{stamp}_{_safe_filename(title)[:60]}"
+                                           f"{os.path.splitext(tmp_path)[1]}")
+        try:
+            shutil.move(tmp_path, dest)
+        except OSError as e:
+            messagebox.showerror("Post later", f"Couldn't keep the file for later:\n{e}")
+            return
+        queue = self._da_queue()
+        queue.append({"id": stamp + f"-{len(queue)}", "file": dest, "title": title,
+                      "description": description, "when": when, "status": "waiting",
+                      "options": dict(getattr(self, "_da_pub_options", None) or {})})
+        self._da_queue_save(queue)
+        log.info("DA_QUEUE_ADD  %s at %s", title, time.strftime(_POST_TIME_FMT,
+                                                              time.localtime(when)))
+        self._toast("Queued for DeviantArt",
+                    f"“{title}” posts {time.strftime('%a %d %b, %H:%M', time.localtime(when))}"
+                    " (while Caption Creator is open). File → DeviantArt posting queue.",
+                    ms=5000)
+
+    def _da_queue_poll(self) -> None:
+        try:
+            if not getattr(self, "_da_queue_posting", False):
+                item = _da_queue_due(self._da_queue(), time.time())
+                if item:
+                    self._da_queue_post(item["id"])
+        except Exception:
+            log.exception("DA_QUEUE_POLL_ERROR")
+        finally:
+            self.root.after(60000, self._da_queue_poll)
+
+    def _da_queue_set(self, qid: str, **changes) -> None:
+        queue = self._da_queue()
+        for q in queue:
+            if q["id"] == qid:
+                q.update(changes)
+        self._da_queue_save(queue)
+
+    def _da_queue_post(self, qid: str) -> None:
+        """Upload and publish one queued post now (in a thread)."""
+        item = next((q for q in self._da_queue() if q["id"] == qid), None)
+        if not item or getattr(self, "_da_queue_posting", False):
+            return
+        self._da_queue_posting = True
+        self._da_queue_set(qid, status="posting")
+
+        def _work() -> None:
+            url, err = None, None
+            try:
+                if not os.path.exists(item["file"]):
+                    raise OSError("the saved file is missing")
+                client_id = da_client.load_client_id()
+                if not client_id:
+                    raise RuntimeError("DeviantArt isn't set up (Settings → DeviantArt)")
+                token = da_client.da_ensure_silent_token(client_id)
+                opts = item.get("options") or {}
+                stackid = da_client.da_stash_submit(
+                    token, item["file"], item["title"], artist_comments=item["description"],
+                    tags=opts.get("tags"), options=opts)
+                url = da_client.da_stash_publish(token, stackid, opts)
+            except Exception as e:      # not logged in, network, DA refused…
+                log.info("DA_QUEUE_POST_ERROR  %s  %s", item["title"], e)
+                err = str(e) or type(e).__name__
+
+            def _done() -> None:
+                self._da_queue_posting = False
+                if err:
+                    self._da_queue_set(qid, status="failed", error=err[:300])
+                    self._toast("Scheduled post didn't go", f"“{item['title']}”: {err[:140]}",
+                                kind="warn", ms=8000)
+                    return
+                log.info("DA_QUEUE_POSTED  %s  %s", item["title"], url)
+                title_archive.add(item["title"], url=url, source="DeviantArt")
+                self._da_queue_set(qid, status="posted", url=url, posted=time.time())
+                try:
+                    os.unlink(item["file"])
+                except OSError:
+                    pass
+                self._toast("Posted to DeviantArt", f"“{item['title']}” is in your gallery.",
+                            ms=6000)
+            self.root.after(0, _done)
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _da_queue_window(self) -> None:
+        old = getattr(self, "_da_queue_win", None)
+        if old is not None and old.winfo_exists():
+            old.lift()
+            return
+        win = self._da_queue_win = tk.Toplevel(self.root)
+        win.title("DeviantArt posting queue")
+        win.transient(self.root)
+        f = ttk.Frame(win, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Posts wait here until their time, then go to your gallery — while "
+                          "Caption Creator is open\n(a post whose time passed while it was "
+                          "closed goes when it's next opened). Add one with Send to DA… → "
+                          "Post later.", foreground="#888").pack(anchor="w", pady=(0, 8))
+        cols = ("when", "title", "status")
+        tree = ttk.Treeview(f, columns=cols, show="headings", height=10, selectmode="browse")
+        for c, label, w in (("when", "When", 140), ("title", "Title", 300),
+                            ("status", "Status", 260)):
+            tree.heading(c, text=label)
+            tree.column(c, width=w, anchor="w")
+        tree.pack(fill="both", expand=True)
+        btns = ttk.Frame(f)
+        btns.pack(fill="x", pady=(10, 0))
+        time_var = tk.StringVar()
+
+        def _fill() -> None:
+            sel = tree.selection()
+            tree.delete(*tree.get_children())
+            for q in sorted(self._da_queue(), key=lambda q: q.get("when", 0)):
+                st = {"waiting": "Waiting", "posting": "Posting…",
+                      "posted": "Posted ✓", "failed": "Didn't post: " + q.get("error", "")
+                      }.get(q.get("status"), q.get("status", ""))
+                tree.insert("", "end", iid=q["id"], values=(
+                    time.strftime(_POST_TIME_FMT, time.localtime(q.get("when", 0))),
+                    q.get("title", ""), st))
+            if sel and tree.exists(sel[0]):
+                tree.selection_set(sel[0])
+        win._fill = _fill
+
+        def _selected() -> Optional[dict]:
+            sel = tree.selection()
+            return next((q for q in self._da_queue() if sel and q["id"] == sel[0]), None)
+
+        def _post_now() -> None:
+            q = _selected()
+            if q and q.get("status") in ("waiting", "failed"):
+                self._da_queue_post(q["id"])
+
+        def _retime() -> None:
+            q = _selected()
+            if not q or q.get("status") == "posting":
+                return
+            when = _parse_post_time(time_var.get())
+            if when is None:
+                messagebox.showwarning("Change time", "Write the time as YYYY-MM-DD HH:MM.",
+                                       parent=win)
+                return
+            self._da_queue_set(q["id"], when=when, status="waiting", error="")
+
+        def _remove() -> None:
+            q = _selected()
+            if not q or q.get("status") == "posting":
+                return
+            if q.get("status") != "posted" and not messagebox.askyesno(
+                    "Remove", f"Remove “{q['title']}” from the queue? It won't be posted.",
+                    parent=win):
+                return
+            if q.get("status") != "posted":
+                try:
+                    os.unlink(q["file"])
+                except OSError:
+                    pass
+            self._da_queue_save([x for x in self._da_queue() if x["id"] != q["id"]])
+
+        def _on_select(_e=None) -> None:
+            q = _selected()
+            if q:
+                time_var.set(time.strftime(_POST_TIME_FMT, time.localtime(q.get("when", 0))))
+        tree.bind("<<TreeviewSelect>>", _on_select)
+        ttk.Button(btns, text="Post now", command=_post_now).pack(side="left")
+        ttk.Entry(btns, textvariable=time_var, width=17).pack(side="left", padx=(12, 4))
+        ttk.Button(btns, text="Change time", command=_retime).pack(side="left")
+        ttk.Button(btns, text="Remove", command=_remove).pack(side="left", padx=(12, 0))
+        ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+        _fill()
+        win.update_idletasks()
+        win.geometry(f"+{self.root.winfo_rootx() + 80}+{self.root.winfo_rooty() + 80}")
 
     def _da_upload_failed(self, msg: str, tmp_path: str) -> None:
         self._da_in_progress = False
@@ -15625,6 +15873,7 @@ class CaptionApp:
         menu.add_command(label="AI Picture / GIF…", command=self._image_gen_dialog)
         menu.add_command(label="Comic Strip…", command=self._comic_dialog)
         menu.add_command(label="Title Archive…", command=self._title_archive_dialog)
+        menu.add_command(label="DeviantArt posting queue…", command=self._da_queue_window)
         menu.add_separator()
         menu.add_command(label="Open Project…", accelerator="Ctrl+Shift+O",
                          command=self._open_project)
