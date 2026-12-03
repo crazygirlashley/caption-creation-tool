@@ -1046,6 +1046,97 @@ def caption_tag_ok(tag: str) -> bool:
 DA_MAX_TAGS = 30
 
 
+# Offline tag finding (no DeviantArt list, no AI): words and phrases in
+# the story (or the picture's description) -> the tags TG captions use.
+# A key matches the whole word (plus -s/-ed/-ing); "stem*" any word it starts.
+# Always added first: what every TG caption post carries.
+BASE_TAGS = ("tg", "tgcaption", "caption", "transformation", "tf", "gender_bender",
+             "mtf", "genderswap")
+KEYWORD_TAGS = {
+    "bimbo": ("bimbo", "bimbofication", "bimbo_transformation"),
+    "sissy": ("sissy", "sissification", "feminization"),
+    "feminiz*": ("feminization", "forced_feminization"),
+    "x-change": ("xchange", "x_change", "pill"),
+    "xchange": ("xchange", "x_change", "pill"),
+    "pill": ("pill", "magic_pill"),
+    "maid": ("maid", "french_maid", "maid_outfit"),
+    "goth": ("goth", "gothic", "goth_girl"),
+    "hypno": ("hypnosis", "hypno", "mind_control"),
+    "trance": ("hypnosis", "trance", "mind_control"),
+    "mind control": ("mind_control",),
+    "body swap": ("bodyswap", "body_swap"),
+    "bodyswap": ("bodyswap", "body_swap"),
+    "swap": ("bodyswap",),
+    "curse": ("curse", "cursed"),
+    "magic": ("magic", "magical_transformation"),
+    "spell": ("magic", "spell"),
+    "witch": ("witch", "magic"),
+    "wish": ("wish", "genie"),
+    "genie": ("genie", "wish"),
+    "app": ("app", "tech"),
+    "lingerie": ("lingerie",),
+    "dress": ("dress", "feminine"),
+    "heels": ("high_heels", "heels"),
+    "makeup": ("makeup", "lipstick"),
+    "lipstick": ("lipstick", "makeup"),
+    "pink": ("pink",),
+    "blonde": ("blonde",),
+    "redhead": ("redhead",),
+    "brunette": ("brunette",),
+    "wife": ("wife", "married"),
+    "girlfriend": ("girlfriend",),
+    "boss": ("boss", "office"),
+    "office": ("office", "secretary"),
+    "secretary": ("secretary", "office"),
+    "nurse": ("nurse",),
+    "cheerleader": ("cheerleader",),
+    "stripper": ("stripper",),
+    "permanent": ("permanent", "permanent_transformation"),
+    "forever": ("permanent",),
+    "revenge": ("revenge",),
+    "punish*": ("punishment",),
+    "bet": ("bet", "lost_bet"),
+    "dare": ("dare",),
+    "halloween": ("halloween", "costume"),
+    "costume": ("costume",),
+    "breast*": ("breast_expansion",),
+    "curvy": ("curvy",),
+    "beach": ("beach", "bikini"),
+    "bikini": ("bikini", "beach"),
+    "yoga": ("yoga", "yoga_pants"),
+    "gym": ("gym", "fitness"),
+    "date": ("date", "romance"),
+    "wedding": ("wedding", "bride"),
+    "bride": ("bride", "wedding"),
+    "pregnan*": ("pregnant",),
+    "aged up": ("age_progression",),
+}
+
+
+def keyword_tags(text: str, n: int = DA_MAX_TAGS, vocab: Optional[list] = None) -> list:
+    """Tags found in `text` (a story, title or picture description) from
+    KEYWORD_TAGS, after BASE_TAGS — no AI or DeviantArt needed. With
+    `vocab` (DeviantArt's most-used caption tags), tags it uses come first
+    among the found ones."""
+    low = (text or "").lower()
+    found = []
+    for key, tags in KEYWORD_TAGS.items():
+        if key.endswith("*"):                       # a word stem
+            pat = r"\b" + re.escape(key[:-1])
+        else:                                      # the word (or -s, -ed, -ing)
+            pat = r"\b" + re.escape(key) + r"(?:s|es|ed|ing|d)?\b"
+        if re.search(pat, low):
+            found += [t for t in tags if t not in found]
+    if vocab:
+        used = {t for t, *_ in ((v if isinstance(v, (tuple, list)) else (v,)) for v in vocab)}
+        found.sort(key=lambda t: t not in used)
+    out = []
+    for t in list(BASE_TAGS) + found:
+        if t not in out and caption_tag_ok(t):
+            out.append(t)
+    return out[:n]
+
+
 def suggest_tags(story: str, common: list, settings: dict, n: int = DA_MAX_TAGS, title: str = "",
                  cancel: Optional[threading.Event] = None) -> list:
     """DeviantArt tags for a caption: the local AI picks the `n` that fit

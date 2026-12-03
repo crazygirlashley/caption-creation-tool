@@ -14355,37 +14355,91 @@ class CaptionApp:
                                                                  expand=True)
         suggest_btn = ttk.Button(tags_row, text="✨ Suggest tags", style="Small.TButton")
         suggest_btn.pack(side="left", padx=(6, 0))
-        tooltip(suggest_btn, "Your AI picks tags for this story from the ones TG caption "
-                             "posts on DeviantArt use most (read from DeviantArt, refreshed "
-                             "weekly).")
+        tooltip(suggest_btn, "Suggests tags from the story, the title and the picture: your AI "
+                             "picks from the tags TG caption posts on DeviantArt use most\n"
+                             "(with the picture model, it looks at the picture too). Without "
+                             "the AI or a DeviantArt login, tags are found from the words.\n"
+                             "Click a suggestion to add or remove it.")
+        chips = ttk.Frame(dlg)          # suggestions, clicked on and off
+        chips.pack(padx=12, pady=(0, 6), fill="x", after=tags_row)
+
+        def _tag_list() -> list:
+            return [t for t in re.split(r"[,\s]+", tags_var.get().strip()) if t]
+
+        def _show_chips(tags: list) -> None:
+            for w in chips.winfo_children():
+                w.destroy()
+            if not tags:
+                return
+            ttk.Label(chips, text="Suggested (click to add or remove):",
+                      foreground="#888").pack(anchor="w")
+            desc_box.config(height=4)           # room for the chips on small screens
+            flow = ttk.Frame(chips)
+            flow.pack(fill="x")
+            have = set(_tag_list())
+            boxes = []
+            for t in tags:
+                var = tk.BooleanVar(value=t in have)
+
+                def _toggle(t=t, var=var) -> None:
+                    cur = _tag_list()
+                    if var.get() and t not in cur:
+                        cur.append(t)
+                    elif not var.get() and t in cur:
+                        cur.remove(t)
+                    tags_var.set(" ".join(cur))
+                boxes.append(ttk.Checkbutton(flow, text=t, variable=var, command=_toggle,
+                                             style="View.Toolbutton"))
+            # Wrap them into rows as wide as the tags box.
+            flow.update_idletasks()
+            width = max(300, tags_row.winfo_width() or 520)
+            row, x = 0, 0
+            for b in boxes:
+                w = b.winfo_reqwidth() + 4
+                if x and x + w > width:
+                    row, x = row + 1, 0
+                b.grid(row=row, column=0, sticky="w", padx=(x, 0), pady=2)
+                x += w
 
         def _suggest_tags() -> None:
             story = desc_box.get("1.0", "end-1c")
             story = story.split("Transcript:", 1)[-1]
             title = title_entry.get().strip()
+            frame = self._frames[0] if getattr(self, "_frames", None) else None
             suggest_btn.config(state="disabled", text="Suggesting…")
 
             def _work() -> None:
+                settings = ai_writer.load_settings()
+                picture = ""
+                if frame is not None and settings.get("vision_model"):
+                    try:
+                        picture = ai_writer.describe_image(frame, settings)
+                    except Exception as e:       # no picture model running: words only
+                        log.info("DA_SUGGEST_TAGS_PICTURE  %s", e)
+                text = story + (f"\n\nThe picture: {picture}" if picture else "")
+                common, result, note = None, None, ""
                 try:
                     client_id = da_client.load_client_id()
                     token = da_client.da_ensure_silent_token(client_id)
                     common = da_client.da_common_tags(token)
-                    tags = ai_writer.suggest_tags(story, common, ai_writer.load_settings(),
-                                                  title=title)
-                    result, err = " ".join(tags), None
+                    result = ai_writer.suggest_tags(text, common, settings, title=title)
                 except Exception as e:      # DA login, AI server or reply problems
                     log.info("DA_SUGGEST_TAGS_ERROR  %s", e)
-                    result, err = None, str(e)
+                    note = str(e)
+                if not result:
+                    result = ai_writer.keyword_tags(f"{title}\n{text}", vocab=common)
 
                 def _done() -> None:
                     if not dlg.winfo_exists():
                         return
                     suggest_btn.config(state="normal", text="✨ Suggest tags")
-                    if result:
-                        tags_var.set(result)
-                    elif err:
-                        messagebox.showerror("Suggest tags", f"Couldn't suggest tags:\n{err}",
-                                             parent=dlg)
+                    if not _tag_list():
+                        tags_var.set(" ".join(result))
+                    _show_chips(result)
+                    if note:
+                        self._toast("Tags found from the words",
+                                    "The AI / DeviantArt list wasn't available: " + note[:120],
+                                    ms=4500)
                 self.root.after(0, _done)
             threading.Thread(target=_work, daemon=True).start()
         suggest_btn.config(command=_suggest_tags)

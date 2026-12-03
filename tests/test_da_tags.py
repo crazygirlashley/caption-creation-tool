@@ -59,3 +59,25 @@ class DescriptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeywordTagsTests(unittest.TestCase):
+    """Offline tags (no AI, no DeviantArt): found from the words."""
+
+    def test_finds_tags_from_the_story(self):
+        import ai_writer
+        tags = ai_writer.keyword_tags("She took the X-Change pill and became a blonde bimbo "
+                                      "maid. Feminized for good.")
+        for t in ("tg", "bimbo", "xchange", "maid", "feminization", "blonde"):
+            self.assertIn(t, tags)
+
+    def test_whole_words_only(self):
+        import ai_writer
+        tags = ai_writer.keyword_tags("The agent appeared at the apple store.")
+        self.assertEqual(tags, list(ai_writer.BASE_TAGS))
+
+    def test_at_most_n_and_valid(self):
+        import ai_writer
+        tags = ai_writer.keyword_tags(" ".join(ai_writer.KEYWORD_TAGS), n=12)
+        self.assertEqual(len(tags), 12)
+        self.assertTrue(all(ai_writer.caption_tag_ok(t) for t in tags))
