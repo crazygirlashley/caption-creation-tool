@@ -10390,6 +10390,35 @@ class CaptionApp:
                 json.dump(meta, f, indent=1)
             return path
 
+        state.setdefault("queue", [])
+
+        def _mmss(secs: float) -> str:
+            secs = int(secs)
+            return f"{secs // 60}:{secs % 60:02d}"
+
+        def _work_units(job: dict) -> float:
+            """Pixels x steps x pictures — what a picture's time scales with."""
+            w, h = image_gen.size_for(job["preset"], job["shape"])
+            steps = int(job["steps"] or image_gen.PRESETS[job["preset"]]["steps"])
+            return w * h / 1e6 * steps * max(1, int(job["count"]))
+
+        def _eta(job: dict) -> Optional[float]:
+            """Seconds this job should take, from how fast this model went
+            before on this PC (None until it has made one)."""
+            if job.get("gif_workflow"):
+                return None
+            rate = (recent_store.get_setting("imagegen_speed", {}) or {}).get(job["model"])
+            return rate * _work_units(job) + 3 if rate else None
+
+        def _learn_speed(job: dict, secs: float) -> None:
+            if job.get("gif_workflow") or secs <= 0:
+                return
+            speeds = dict(recent_store.get_setting("imagegen_speed", {}) or {})
+            rate = max(0.0, secs - 3) / max(0.01, _work_units(job))
+            old = speeds.get(job["model"])
+            speeds[job["model"]] = rate if not old else old * 0.5 + rate * 0.5
+            recent_store.set_setting("imagegen_speed", speeds)
+
         def _generate() -> None:
             prompt = prompt_box.get("1.0", "end-1c").strip()
             try:
@@ -10421,10 +10450,6 @@ class CaptionApp:
                     _toggle_side()
                 return
             _save_settings()
-            cancel = threading.Event()
-            state["cancel"] = cancel
-            for b, on in ((gen_btn, False), (q_gen, False), (stop_btn, True), (q_stop, True)):
-                b.config(state="normal" if on else "disabled")
             _hint, tags, subject = genres.image_hint(_genre())
             if people_var.get() == "No":
                 tags, subject = "", "none"
@@ -10436,72 +10461,96 @@ class CaptionApp:
                        tags=tags, subject=subject, loras=list(lora_strength.items()),
                        sampler="" if sampler_var.get() == "Auto" else sampler_var.get(),
                        scheduler="" if scheduler_var.get() == "Auto" else scheduler_var.get())
-            started = time.time()
+            est = _eta(job)
 
-            def _progress(text: str) -> None:
-                secs = int(time.time() - started)
-                _ui(lambda: status.config(text=f"{text}  ({secs // 60}:{secs % 60:02d})",
-                                          foreground=""))
+            def _run() -> None:
+                cancel = threading.Event()
+                state["cancel"] = cancel
+                for b in (stop_btn, q_stop):
+                    b.config(state="normal")
+                started = time.time()
 
-            def _work() -> None:
-                saved, dropped, err = [], 0, None
-                try:
-                    out = image_gen.generate(
-                        job["backend"], job["base"], job["model"], job["prompt"],
-                        job["negative"], preset=job["preset"], shape=job["shape"],
-                        count=job["count"], steps=job["steps"], cfg=job["cfg"],
-                        allow_explicit=job["allow_explicit"],
-                        gif_workflow=job["gif_workflow"], subject=job["subject"],
-                        tags=job["tags"], loras=job["loras"], sampler=job["sampler"],
-                        scheduler=job["scheduler"], progress=_progress, cancel=cancel)
-                    settings = ai_writer.load_settings()
-                    for frames, durations in out:
-                        if settings.get("vision_model"):
-                            _progress("Checking the picture…")
-                            try:
-                                young = ai_writer.looks_underage(
-                                    frames[len(frames) // 2], settings, cancel)
-                            except ai_writer.AIWriterError:
-                                young = sexual      # can't check: keep only if not sexual
-                            if young:
-                                dropped += 1
-                                log.info("IMAGEGEN_DROPPED  picture model: may be under 18")
-                                continue
-                        saved.append(_save_result(frames, durations, {
-                            "prompt": job["prompt"], "negative": job["negative"],
-                            "model": job["model"], "loras": job["loras"],
-                            "genre": (_genre() or {}).get("name", ""),
-                            "made": time.strftime("%Y-%m-%d %H:%M")}))
-                except (image_gen.ImageGenError, comfy_client.ComfyError) as e:
-                    err = str(e)
-                except OSError as e:
-                    err = f"Couldn't save the picture: {e}"
-
-                def _done() -> None:
-                    state["cancel"] = None
-                    for b, on in ((gen_btn, True), (q_gen, True), (stop_btn, False),
-                                  (q_stop, False)):
-                        b.config(state="normal" if on else "disabled")
-                    if err:
-                        status.config(text=f"⚠ {err}", foreground="#c0392b")
-                        return
-                    note = (f" ({dropped} not kept: the picture model wasn't sure everyone "
-                            "looks 18 or older)") if dropped else ""
+                def _progress(text: str) -> None:
                     secs = int(time.time() - started)
-                    if saved:
-                        status.config(text=f"✓ Made {len(saved)} in {secs // 60}:{secs % 60:02d}"
-                                           f" — in the gallery{note}.", foreground="")
-                        _refresh_gallery(select=saved[0])
-                    else:
-                        status.config(text="⚠ Nothing kept" + note + ". Try again.",
-                                      foreground="#c0392b")
-                _ui(_done)
-            threading.Thread(target=_work, daemon=True).start()
+                    of = f" of about {_mmss(est)}" if est else ""
+                    _ui(lambda: status.config(
+                        text=f"{text}  ({secs // 60}:{secs % 60:02d}{of})"
+                             + (f" · {len(state['queue'])} queued" if state["queue"] else ""),
+                        foreground=""))
+
+                def _work() -> None:
+                    saved, dropped, err = [], 0, None
+                    try:
+                        out = image_gen.generate(
+                            job["backend"], job["base"], job["model"], job["prompt"],
+                            job["negative"], preset=job["preset"], shape=job["shape"],
+                            count=job["count"], steps=job["steps"], cfg=job["cfg"],
+                            allow_explicit=job["allow_explicit"],
+                            gif_workflow=job["gif_workflow"], subject=job["subject"],
+                            tags=job["tags"], loras=job["loras"], sampler=job["sampler"],
+                            scheduler=job["scheduler"], progress=_progress, cancel=cancel)
+                        settings = ai_writer.load_settings()
+                        for frames, durations in out:
+                            if settings.get("vision_model"):
+                                _progress("Checking the picture…")
+                                try:
+                                    young = ai_writer.looks_underage(
+                                        frames[len(frames) // 2], settings, cancel)
+                                except ai_writer.AIWriterError:
+                                    young = sexual      # can't check: keep only if not sexual
+                                if young:
+                                    dropped += 1
+                                    log.info("IMAGEGEN_DROPPED  picture model: may be under 18")
+                                    continue
+                            saved.append(_save_result(frames, durations, {
+                                "prompt": job["prompt"], "negative": job["negative"],
+                                "model": job["model"], "loras": job["loras"],
+                                "genre": (_genre() or {}).get("name", ""),
+                                "made": time.strftime("%Y-%m-%d %H:%M")}))
+                    except (image_gen.ImageGenError, comfy_client.ComfyError) as e:
+                        err = str(e)
+                    except OSError as e:
+                        err = f"Couldn't save the picture: {e}"
+
+                    def _done() -> None:
+                        state["cancel"] = None
+                        if cancel.is_set():
+                            state["queue"].clear()       # Stop stops the queue too
+                        if not err and not cancel.is_set():
+                            _learn_speed(job, time.time() - started)
+                        if state["queue"]:
+                            self.root.after(300, state["queue"].pop(0))
+                        else:
+                            for b in (stop_btn, q_stop):
+                                b.config(state="disabled")
+                        if err:
+                            status.config(text=f"⚠ {err}", foreground="#c0392b")
+                            return
+                        note = (f" ({dropped} not kept: the picture model wasn't sure everyone "
+                                "looks 18 or older)") if dropped else ""
+                        secs = int(time.time() - started)
+                        if saved:
+                            status.config(text=f"✓ Made {len(saved)} in {secs // 60}:{secs % 60:02d}"
+                                               f" — in the gallery{note}.", foreground="")
+                            _refresh_gallery(select=saved[0])
+                        else:
+                            status.config(text="⚠ Nothing kept" + note + ". Try again.",
+                                          foreground="#c0392b")
+                    _ui(_done)
+                threading.Thread(target=_work, daemon=True).start()
+
+            if state["cancel"] is not None:
+                state["queue"].append(_run)
+                status.config(text=f"Added to the queue — {len(state['queue'])} waiting. "
+                                   "(Stop clears the queue.)", foreground="")
+                return
+            _run()
         gen_btn.config(command=_generate)
         stop_btn.config(command=lambda: state["cancel"] and state["cancel"].set())
         prompt_box.bind("<Control-Return>",
                         lambda _e: (gen_btn.instate(["!disabled"]) and _generate(), "break")[1])
-        tooltip(gen_btn, "Make the picture(s) — or press Ctrl+Enter in the description.")
+        tooltip(gen_btn, "Make the picture(s) — or press Ctrl+Enter in the description.\n"
+                         "While one is being made, this adds to the queue.")
 
         # Keep the settings when the view is left (and when the app closes);
         # coming back picks up Write with AI's genre and any new pictures.

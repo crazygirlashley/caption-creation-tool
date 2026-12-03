@@ -55,6 +55,11 @@ class ImageGenError(Exception):
 # suit ordinary models (LCM / Turbo / Lightning models want ~4-8 steps and
 # CFG 1-2 — the dialog lets you change them).
 PRESETS = {
+    "draft": dict(label="Fast draft — no graphics card, quick look", long=512, short=384,
+                  steps=5, cfg=1.6, sampler="lcm", scheduler="sgm_uniform", frames=8,
+                  note="Small pictures in 5 steps, for trying out a prompt on a CPU: about a "
+                       "minute or two each. Needs an LCM model or the LCM LoRA ticked under "
+                       "LoRAs (strength 1). Make the keeper again with Light."),
     "light": dict(label="Light — no graphics card (CPU)", long=768, short=512, steps=20, cfg=7.0,
                   sampler="euler_ancestral", scheduler="normal", frames=8,
                   note="SD 1.5-size models (2-4 GB; needs about 4 GB of free memory). "

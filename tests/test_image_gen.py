@@ -227,3 +227,14 @@ class GalleryFilterTests(unittest.TestCase):
             self.assertEqual(f(paths, "lcm"), [paths[1]])
             self.assertEqual(f(paths, "beach", "Pictures"), [])
             self.assertEqual(f(paths, "c.png"), [paths[2]])
+
+
+class DraftPresetTests(unittest.TestCase):
+    def test_draft_is_small_and_quick(self):
+        import image_gen
+        p = image_gen.PRESETS["draft"]
+        self.assertLessEqual(p["steps"], 6)
+        self.assertEqual(p["sampler"], "lcm")
+        self.assertEqual(image_gen.size_for("draft", "Portrait"), (384, 512))
+        w, h = image_gen.size_for("draft", "Square")
+        self.assertEqual((w % 64, h % 64), (0, 0))
