@@ -48,7 +48,7 @@ import title_archive
 import used_media
 import spellcheck
 import wallpaper
-from ui_widgets import (AnimatedPreview, Placeholder, ScrollFrame, Toast, ToggleSwitch,
+from ui_widgets import (AnimatedPreview, BusyBar, Placeholder, ScrollFrame, Toast, ToggleSwitch,
                         hover_ring, tooltip)
 import themes
 import web_lookup
@@ -3718,6 +3718,12 @@ class CaptionApp:
         # ---- Toolbar (top) ----
         bar = ttk.Frame(self.root, padding=(6, 5))
         bar.pack(side="top", fill="x")
+        self._toolbar = bar
+        # A slim bar along the toolbar's bottom edge while something long runs
+        # (export, AI writing / editing / pictures, a web search).
+        self._busy_bar = BusyBar(self.root)
+        self._busy_on = False
+        self.root.after(1000, self._busy_poll)
         # Anchored to the far right regardless of how many left-packed
         # buttons precede it — DA Settings and the theme picker live here
         # now instead of as standalone toolbar buttons.
@@ -7559,7 +7565,7 @@ class CaptionApp:
         stop_btn.pack(side="right", padx=(0, 6))
         gen_btn.pack(side="right", padx=(0, 6))
 
-        state = {"cancel": None, "words": 0}
+        state = self._writer_state = {"cancel": None, "words": 0}
 
         def _append(chunk: str) -> None:
             state["target"].insert("end-1c", chunk)
@@ -9365,7 +9371,8 @@ class CaptionApp:
         scroll.pack(fill="both", expand=True)
         body = scroll.inner
         body.columnconfigure(0, weight=1)
-        state = {"cancel": None, "thumbs": {}, "selected": None, "busy": False,
+        state = self._ai_art_state = {"cancel": None, "thumbs": {}, "selected": None,
+                                      "busy": False,     # (cancel is set while making)
                  "show": 48, "cols": 4, "big": None}
 
         def _ui(fn) -> None:
@@ -11313,6 +11320,8 @@ class CaptionApp:
         elif leaving == "ai" and self._ai_on_hide:
             self._ai_on_hide()
         self._shown_view = view
+        if leaving is not None:
+            self._fade_in_view()
         self._update_single_frame_visibility()
         for name, frame in (("editor", self._editor_view), ("builder", self._builder_view),
                             ("ai", self._ai_view), ("find", self._find_view),
@@ -13121,6 +13130,63 @@ class CaptionApp:
         except tk.TclError:
             return acc
         return "#%02x%02x%02x" % tuple(int(x + (y - x) * 0.45) for x, y in zip(a, b))
+
+    def _is_busy(self) -> bool:
+        if getattr(self, "_export_in_progress", False) or self._ai_edit_cancel is not None:
+            return True
+        if (getattr(self, "_writer_state", None) or {}).get("cancel") is not None:
+            return True
+        if (getattr(self, "_ai_art_state", None) or {}).get("cancel") is not None:
+            return True
+        lbl = getattr(self, "_wl_status_lbl", None)
+        return bool(lbl is not None and lbl.winfo_exists() and "…" in lbl.cget("text")
+                    and not lbl.cget("text").startswith(("Click", "Write")))
+
+    def _busy_poll(self) -> None:
+        try:
+            self._busy_update()
+        except Exception:
+            log.exception("BUSY_BAR_ERROR")
+        finally:
+            self.root.after(300, self._busy_poll)
+
+    def _busy_update(self) -> None:
+        try:
+            on = self._is_busy()
+        except tk.TclError:
+            on = False
+        if on != self._busy_on:
+            self._busy_on = on
+            if on:
+                self._busy_bar.set_colors(self.root.cget("bg"),
+                                          themes.accent(self._theme_name)["accent"])
+                self._busy_bar.place(in_=self._toolbar, relx=0, rely=1.0, relwidth=1.0,
+                                     height=3, anchor="sw")
+                tk.Misc.lift(self._busy_bar)     # (Canvas.lift raises canvas items)
+                self._busy_bar.start()
+            else:
+                self._busy_bar.stop()
+                self._busy_bar.place_forget()
+
+    def _fade_in_view(self) -> None:
+        """Switching views: a quick fade back from slightly see-through, so
+        the change doesn't snap. (Skipped if the window is already see-
+        through for another reason.)"""
+        try:
+            if float(self.root.attributes("-alpha")) < 0.99:
+                return
+        except (tk.TclError, ValueError):
+            return
+        steps = (0.86, 0.92, 0.97, 1.0)
+
+        def _step(i: int = 0) -> None:
+            try:
+                self.root.attributes("-alpha", steps[i])
+            except tk.TclError:
+                return
+            if i + 1 < len(steps):
+                self.root.after(22, lambda: _step(i + 1))
+        _step()
 
     def _toast(self, title: str, text: str = "", kind: str = "info", ms: Optional[int] = None,
                action=None) -> None:

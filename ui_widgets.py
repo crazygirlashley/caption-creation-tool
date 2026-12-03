@@ -439,3 +439,37 @@ class Toast:
             Toast._current = None
         if self.frame.winfo_exists():
             self.frame.destroy()
+
+
+class BusyBar(tk.Canvas):
+    """A slim line with an accent segment gliding along it — "working on
+    it" for long jobs. start() / stop(); colors via set_colors()."""
+
+    def __init__(self, master, height: int = 3, **kw):
+        super().__init__(master, height=height, highlightthickness=0, bd=0, **kw)
+        self._seg = self.create_rectangle(0, 0, 0, height, width=0)
+        self._job = None
+        self._t = 0.0
+
+    def set_colors(self, track: str, accent: str) -> None:
+        self.configure(bg=track)
+        self.itemconfigure(self._seg, fill=accent)
+
+    def start(self) -> None:
+        if self._job is None:
+            self._tick()
+
+    def stop(self) -> None:
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+
+    def _tick(self) -> None:
+        w = max(1, self.winfo_width())
+        seg = max(60, w // 4)
+        self._t = (self._t + 0.012) % 1.0
+        # ease in-out across, so it glides rather than ticks
+        t = 0.5 - 0.5 * __import__("math").cos(self._t * 2 * __import__("math").pi)
+        x = -seg + t * (w + seg)
+        self.coords(self._seg, x, 0, x + seg, int(self.cget("height")))
+        self._job = self.after(16, self._tick)
