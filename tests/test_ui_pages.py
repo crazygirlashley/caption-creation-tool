@@ -18,6 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ai_writer  # noqa: E402
 import recent_store  # noqa: E402
 import themes  # noqa: E402
+import title_archive  # noqa: E402
+import used_media  # noqa: E402
 
 APP = ROOT = TMP = None
 _PATCHES = []
@@ -49,8 +51,10 @@ def setUpModule():
     global APP, ROOT, TMP
     TMP = tempfile.TemporaryDirectory()
     for target, name in ((recent_store, "PATH"), (themes, "_SETTINGS_PATH"),
-                         (ai_writer, "SETTINGS_PATH"), (ai_writer, "AUTHORS_PATH")):
-        p = mock.patch.object(target, name, os.path.join(TMP.name, name.lower() + ".json"))
+                         (ai_writer, "SETTINGS_PATH"), (ai_writer, "AUTHORS_PATH"),
+                         (used_media, "PATH"), (title_archive, "PATH")):
+        p = mock.patch.object(target, name,
+                              os.path.join(TMP.name, f"{target.__name__}_{name.lower()}"))
         p.start()
         _PATCHES.append(p)
     import caption_creator as cc
@@ -305,6 +309,49 @@ class FormatGalleryTests(unittest.TestCase):
         _pump(0.3)
         self.assertFalse(win.winfo_exists())
         self.assertEqual(APP._format_var.get(), list(APP._formats)[0])
+
+
+class BatchTests(unittest.TestCase):
+    def test_a_folder_is_captioned_and_saved_as_series_parts(self):
+        from PIL import Image
+        folder = os.path.join(TMP.name, "batch")
+        os.makedirs(folder, exist_ok=True)
+        for i in range(3):        # distinct pictures (flat colors share a fingerprint)
+            Image.effect_noise((300, 420), 40 + 30 * i).convert("RGB").rotate(
+                90 * i).save(os.path.join(folder, f"p{i}.png"))
+        out = os.path.join(TMP.name, "batch_out")
+        settings = {"model": "m", "vision_model": "v", "style": ai_writer.DEFAULT_STYLE}
+        n = {"i": 0}
+
+        def fake_stream(prompt, words, s, cancel, **k):
+            n["i"] += 1
+            self.assertIn("adult woman", k.get("picture", ""))
+            yield f"Caption number {n['i']}."
+        with mock.patch.object(ai_writer, "describe_image", lambda *a, **k: "An adult woman."),                 mock.patch.object(ai_writer, "stream_story", fake_stream):
+            APP._format_var.set("Standard")
+            APP._batch_start({"folder": folder, "out": out, "series": "Test Run", "part": 4,
+                              "mode": "ai", "prompt": "p", "length": "Short (~150 words)",
+                              "skip_used": True},
+                             sorted(os.path.join(folder, f) for f in os.listdir(folder)),
+                             settings)
+            _wait_for(lambda: APP._batch is None, 60)
+        made = sorted(os.listdir(out))
+        self.assertEqual(made, ["Test Run Part 4.png", "Test Run Part 4.txt",
+                                "Test Run Part 5.png", "Test Run Part 5.txt",
+                                "Test Run Part 6.png", "Test Run Part 6.txt"])
+        with open(os.path.join(out, "Test Run Part 5.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().strip(), "Caption number 2.")
+        # A second run skips the pictures now marked used.
+        _wait_for(lambda: False, 1.5)          # used_media is written by a thread
+        with mock.patch.object(ai_writer, "describe_image", lambda *a, **k: "An adult woman."),                 mock.patch.object(ai_writer, "stream_story", fake_stream):
+            APP._batch_start({"folder": folder, "out": out + "2", "series": "", "part": 1,
+                              "mode": "ai", "prompt": "p", "length": "Short (~150 words)",
+                              "skip_used": True},
+                             sorted(os.path.join(folder, f) for f in os.listdir(folder)),
+                             settings)
+            _wait_for(lambda: APP._batch is None, 30)
+        self.assertEqual(os.listdir(out + "2"), [])
+        APP._set_series(None)
 
 
 class BusyBarAndScrollTests(unittest.TestCase):

@@ -13266,6 +13266,296 @@ class CaptionApp:
             msg += f"\n\n⚠ {over_msg}"
         self._toast_saved(path, msg, warn=bool(over_msg))
 
+    # ------------------------------------------------------------------
+    # Batch — a folder of pictures, each captioned and saved in turn, in
+    # the current format; with a series name, numbered parts.
+    # ------------------------------------------------------------------
+    _BATCH_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+
+    def _batch_dialog(self) -> None:
+        if getattr(self, "_batch", None):
+            self._toast("Batch", "A batch is already running.")
+            return
+        last = recent_store.get_setting("batch", {}) or {}
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Batch: caption a folder")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        body = ttk.Frame(dlg, padding=14)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        ttk.Label(body, text="Each picture in the folder is opened, captioned and saved in the\n"
+                             f"current format ({self._format_var.get()}), one after another.",
+                  ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        src_var = tk.StringVar(value=last.get("folder", ""))
+        out_var = tk.StringVar(value=last.get("out", ""))
+
+        def _browse(var: tk.StringVar, title: str) -> None:
+            d = filedialog.askdirectory(parent=dlg, title=title,
+                                        initialdir=var.get() or src_var.get() or None)
+            if d:
+                var.set(d)
+                if var is src_var and not out_var.get():
+                    out_var.set(os.path.join(d, "captioned"))
+        for r, (label, var, title) in enumerate((
+                ("Pictures folder:", src_var, "Folder of pictures to caption"),
+                ("Save into:", out_var, "Folder for the captioned pictures")), start=1):
+            ttk.Label(body, text=label).grid(row=r, column=0, sticky="w", pady=3)
+            ttk.Entry(body, textvariable=var, width=46).grid(row=r, column=1, sticky="ew",
+                                                             padx=6, pady=3)
+            ttk.Button(body, text="Browse…", style="Small.TButton",
+                       command=lambda v=var, t=title: _browse(v, t)).grid(row=r, column=2)
+        series_var = tk.StringVar(value=last.get("series", ""))
+        part_var = tk.IntVar(value=int(last.get("part", 1)))
+        ttk.Label(body, text="Series name:").grid(row=3, column=0, sticky="w", pady=3)
+        srow = ttk.Frame(body)
+        srow.grid(row=3, column=1, columnspan=2, sticky="ew", padx=6)
+        tooltip(ttk.Entry(srow, textvariable=series_var, width=30),
+                "Optional: files (and the header title) become \"Name Part 1\", \"Part 2\"…"
+                ).pack(side="left", fill="x", expand=True)
+        ttk.Label(srow, text="  first part:").pack(side="left")
+        ttk.Spinbox(srow, from_=1, to=999, textvariable=part_var, width=5).pack(side="left")
+
+        mode_var = tk.StringVar(value=last.get("mode", "ai"))
+        ttk.Label(body, text="Captions:").grid(row=4, column=0, sticky="nw", pady=(8, 3))
+        modes = ttk.Frame(body)
+        modes.grid(row=4, column=1, columnspan=2, sticky="w", padx=6, pady=(8, 3))
+        ttk.Radiobutton(modes, text="Write each with AI to fit its picture",
+                        value="ai", variable=mode_var).pack(anchor="w")
+        ttk.Radiobutton(modes, text="Use the current caption for all of them",
+                        value="same", variable=mode_var).pack(anchor="w")
+        prompt_var = tk.StringVar(value=last.get("prompt") or self._ONE_STEP_PROMPT)
+        length_var = tk.StringVar(value=last.get("length") or "Short (~150 words)")
+        arow = ttk.Frame(body)
+        arow.grid(row=5, column=1, columnspan=2, sticky="ew", padx=6)
+        ttk.Label(arow, text="Prompt:").grid(row=0, column=0, sticky="w")
+        ttk.Entry(arow, textvariable=prompt_var, width=44).grid(row=0, column=1, sticky="ew",
+                                                                padx=(6, 0))
+        ttk.Label(arow, text="Length:").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Combobox(arow, textvariable=length_var, values=list(ai_writer.LENGTHS),
+                     state="readonly", width=24).grid(row=1, column=1, sticky="w",
+                                                      padx=(6, 0), pady=(4, 0))
+        skip_var = tk.BooleanVar(value=last.get("skip_used", True))
+        ttk.Checkbutton(body, text="Skip pictures already used in a saved caption",
+                        variable=skip_var).grid(row=6, column=0, columnspan=3, sticky="w",
+                                                pady=(8, 0))
+        status = ttk.Label(body, text="", foreground="#c0392b", wraplength=480)
+        status.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        btns = ttk.Frame(body)
+        btns.grid(row=8, column=0, columnspan=3, sticky="e", pady=(10, 0))
+
+        def _start() -> None:
+            folder, out = src_var.get().strip(), out_var.get().strip()
+            if not os.path.isdir(folder):
+                status.config(text="Choose the folder of pictures.")
+                return
+            files = sorted(f for f in os.listdir(folder)
+                           if f.lower().endswith(self._BATCH_EXTS))
+            if not files:
+                status.config(text="No pictures (PNG, JPG, WebP, BMP) in that folder.")
+                return
+            out = out or os.path.join(folder, "captioned")
+            settings = None
+            if mode_var.get() == "ai":
+                settings = ai_writer.load_settings()
+                if not settings.get("model") or not settings.get("vision_model"):
+                    status.config(text="Writing to fit each picture needs the AI writer and a "
+                                       "picture model — choose them under Settings → AI "
+                                       "writer, or use the current caption for all.")
+                    return
+            elif not self._get_caption_text().strip() and not self._frames:
+                status.config(text="Write the caption to use first.")
+                return
+            opts = {"folder": folder, "out": out, "series": series_var.get().strip(),
+                    "part": max(1, int(part_var.get() or 1)), "mode": mode_var.get(),
+                    "prompt": prompt_var.get().strip() or self._ONE_STEP_PROMPT,
+                    "length": length_var.get(), "skip_used": skip_var.get()}
+            recent_store.set_setting("batch", opts)
+            dlg.destroy()
+            self._batch_start(opts, [os.path.join(folder, f) for f in files], settings)
+        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="right")
+        ttk.Button(btns, text="Start", style="Accent.TButton", command=_start).pack(
+            side="right", padx=(0, 6))
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        dlg.geometry(f"+{self.root.winfo_rootx() + 80}+{self.root.winfo_rooty() + 60}")
+
+    def _batch_start(self, opts: dict, files: list, settings: Optional[dict]) -> None:
+        os.makedirs(opts["out"], exist_ok=True)
+        caption = self._get_caption_text() if opts["mode"] == "same" else ""
+        b = self._batch = {"opts": opts, "files": list(files), "i": -1, "saved": [],
+                           "skipped": 0, "failed": [], "cancel": threading.Event(),
+                           "settings": settings, "caption": caption,
+                           "part": opts["part"]}
+        # A small progress window with Stop.
+        win = b["win"] = tk.Toplevel(self.root)
+        win.title("Batch")
+        win.transient(self.root)
+        win.resizable(False, False)
+        f = ttk.Frame(win, padding=14)
+        f.pack(fill="both", expand=True)
+        b["label"] = ttk.Label(f, text="Starting…", width=56)
+        b["label"].pack(anchor="w")
+        b["bar"] = ttk.Progressbar(f, maximum=len(files), length=420, mode="determinate")
+        b["bar"].pack(fill="x", pady=(8, 8))
+        ttk.Button(f, text="Stop", command=b["cancel"].set).pack(anchor="e")
+        win.protocol("WM_DELETE_WINDOW", b["cancel"].set)
+        win.update_idletasks()
+        win.geometry(f"+{self.root.winfo_rootx() + self.root.winfo_width() - 500}"
+                     f"+{self.root.winfo_rooty() + 70}")
+        self._view_var.set("builder")
+        self._apply_view()
+        self._batch_next()
+
+    def _batch_say(self, text: str) -> None:
+        b = self._batch
+        if b and b["win"].winfo_exists():
+            b["label"].config(text=text)
+
+    def _batch_next(self) -> None:
+        b = self._batch
+        if not b:
+            return
+        b["i"] += 1
+        if b["cancel"].is_set() or b["i"] >= len(b["files"]):
+            self._batch_finish()
+            return
+        b["bar"].config(value=b["i"])
+        path = b["files"][b["i"]]
+        name = os.path.basename(path)
+        n, total = b["i"] + 1, len(b["files"])
+        try:
+            if b["opts"]["skip_used"]:
+                with Image.open(path) as im:
+                    if used_media.is_used(img=im.convert("RGB")):
+                        b["skipped"] += 1
+                        self.root.after(10, self._batch_next)
+                        return
+            self._load_source(path)
+        except Exception as e:
+            log.info("BATCH_OPEN_ERROR  %s  %s", name, e)
+            b["failed"].append(f"{name} (couldn't open)")
+            self.root.after(10, self._batch_next)
+            return
+        if not self._frames:
+            b["failed"].append(f"{name} (couldn't open)")
+            self.root.after(10, self._batch_next)
+            return
+        if b["opts"]["series"]:
+            self._set_series({"name": b["opts"]["series"], "part": b["part"],
+                              "template": _SERIES_TEMPLATE, "title_in_header": True})
+        if b["opts"]["mode"] == "same":
+            self._batch_set_caption(b["caption"])
+            return
+        self._batch_say(f"{n} of {total}: {name} — the picture model is looking at it…")
+        frame = self._frames[0]
+        settings, cancel = b["settings"], b["cancel"]
+        prompt = b["opts"]["prompt"]
+        words = ai_writer.LENGTHS.get(b["opts"]["length"], 150)
+
+        def _work() -> None:
+            story, err = "", None
+            try:
+                picture = ai_writer.describe_image(frame, settings, cancel)
+                self.root.after(0, lambda: self._batch_say(
+                    f"{n} of {total}: {name} — writing the caption…"))
+                story = "".join(ai_writer.stream_story(prompt, words, settings, cancel,
+                                                       picture=picture)).strip()
+            except Exception as e:     # refused, garbled, server down…
+                err = str(e) or type(e).__name__
+                log.info("BATCH_WRITE_ERROR  %s  %s", name, err)
+
+            def _done() -> None:
+                if not self._batch:
+                    return
+                if cancel.is_set():
+                    self._batch_finish()
+                elif err or not story:
+                    b["failed"].append(f"{name} ({(err or 'no story')[:80]})")
+                    self.root.after(10, self._batch_next)
+                else:
+                    self._batch_set_caption(story)
+            self.root.after(0, _done)
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _batch_set_caption(self, text: str) -> None:
+        b = self._batch
+        box = self._text_box
+        box.delete("1.0", "end")
+        box.insert("1.0", text)
+        if self._view_var.get() == "editor":
+            self._sync_caption_to_editor()
+        self._cache = []
+        self._safe_refresh(debounce_ms=0)
+        b["waited"] = 0
+        self.root.after(200, self._batch_save_when_ready)
+
+    def _batch_save_when_ready(self) -> None:
+        """Save once the preview (the full-size still) has been rendered."""
+        b = self._batch
+        if not b:
+            return
+        busy = self._preview_running or not self._cache
+        if busy and b["waited"] < 600:            # up to a minute
+            b["waited"] += 1
+            self.root.after(100, self._batch_save_when_ready)
+            return
+        path = b["files"][b["i"]]
+        name = os.path.basename(path)
+        if not self._cache:
+            b["failed"].append(f"{name} (didn't render)")
+            self.root.after(10, self._batch_next)
+            return
+        if b["opts"]["series"]:
+            base = _safe_filename(_series_title(self._series))
+            b["part"] += 1
+        else:
+            base = os.path.splitext(name)[0] + " (caption)"
+        out = os.path.join(b["opts"]["out"], base + ".png")
+        k = 2
+        while os.path.exists(out):
+            out = os.path.join(b["opts"]["out"], f"{base} ({k}).png")
+            k += 1
+        site = self._site_var.get()
+        limits = _SITE_LIMITS.get(site, {})
+        try:
+            _save_still(self._cache[0], out, limits.get("image"), limits.get("max_side"))
+            with open(os.path.splitext(out)[0] + ".txt", "w", encoding="utf-8") as fh:
+                fh.write(self._get_caption_text().strip() + "\n")
+        except (OSError, ValueError) as e:
+            b["failed"].append(f"{name} (couldn't save: {e})")
+        else:
+            b["saved"].append(out)
+            log.info("BATCH_SAVE  %s", os.path.basename(out))
+            self._record_used(out)
+            self._archive_saved_title(out)
+        self.root.after(10, self._batch_next)
+
+    def _batch_finish(self) -> None:
+        b, self._batch = self._batch, None
+        if not b:
+            return
+        if b["win"].winfo_exists():
+            b["win"].destroy()
+        if b["opts"]["series"] and b["saved"]:
+            last = dict(self._series or {})
+            last["part"] = b["part"]
+            recent_store.set_setting("last_series", last)
+        stopped = b["cancel"].is_set()
+        parts = [f"{len(b['saved'])} saved"]
+        if b["skipped"]:
+            parts.append(f"{b['skipped']} skipped (already used)")
+        if b["failed"]:
+            parts.append(f"{len(b['failed'])} not done")
+        msg = ", ".join(parts) + "."
+        if b["failed"]:
+            msg += "\n" + "\n".join("• " + f for f in b["failed"][:6])
+        if b["saved"]:
+            self._toast_saved(b["saved"][-1], ("Stopped — " if stopped else "") + msg,
+                              warn=bool(b["failed"]))
+        else:
+            self._toast("Batch " + ("stopped" if stopped else "done"), msg, ms=6000)
+
     def _hover_color(self) -> str:
         """The ring color for a picture under the mouse: the theme's
         accent, softened toward the background."""
@@ -13280,6 +13570,8 @@ class CaptionApp:
 
     def _is_busy(self) -> bool:
         if getattr(self, "_export_in_progress", False) or self._ai_edit_cancel is not None:
+            return True
+        if getattr(self, "_batch", None):
             return True
         if (getattr(self, "_writer_state", None) or {}).get("cancel") is not None:
             return True
@@ -15313,6 +15605,7 @@ class CaptionApp:
         menu = self._file_menu
         menu.delete(0, "end")
         menu.add_command(label="Start page", command=self._show_home)
+        menu.add_command(label="Batch: caption a folder…", command=self._batch_dialog)
         menu.add_separator()
         menu.add_command(label="Open Image / GIF / MP4…", accelerator="Ctrl+O",
                          command=self._open)
