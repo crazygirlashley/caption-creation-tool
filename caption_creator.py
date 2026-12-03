@@ -310,6 +310,9 @@ _WHATS_NEW = {
              "chips you click on and off instead of replacing what you typed"),
         ]),
         ("Themes", [
+            ("New Bimbo and Sissy", "redesigned with animated wallpapers made with AI — Bimbo "
+             "a hot pink glitter sky with rising sparkles, Sissy sheer lavender ribbons with "
+             "drifting hearts — with new colors to match"),
             ("Backgrounds belong to themes", "Settings → Background is gone: each theme brings "
              "its own background, and you change it (picture, fill or repeat, size, fade, "
              "animation) in the Theme Editor. A background you'd picked before becomes your "

@@ -1,4 +1,4 @@
-"""Make the AI source art for the 2.0 theme drafts with a local ComfyUI.
+"""Make the AI source art for the theme design drafts with a local ComfyUI.
 
 Usage:  python tools/gen_theme_art.py [job ...]     (no names = all jobs)
 
@@ -27,54 +27,35 @@ NEG = ("text, watermark, logo, letters, signature, frame, border, blurry, lowres
 STICKER = ", single object, centered, isolated on a plain pure white background, studio product " \
           "photo, soft even light, high detail"
 
-# name: (prompt, seeds, size or img2img source, denoise)
+WALL = (", abstract desktop wallpaper, background texture, no objects, smooth, elegant, "
+        "soft glow, high detail, 4k")
+WIDE = (768, 480)
+NOTHING = ("(person:1.6), (woman:1.6), (girl:1.6), figure, face, room, furniture, interior, "
+           "window, building, text")
+
+# name: (prompt, seeds, size or img2img source, denoise[, extra negative])
+# Animated wallpaper bases: tools/build_theme3.py animates them.
+# (A first try at full room scenes was turned down: wallpapers wanted.)
 JOBS = {
-    # (A first try at kiss / pill drew faces and round balls — seeds 11-12, 21-22.)
-    # (Text-only tries drew faces or a blank circle — seeds 11-14; it's
-    # guided by one kiss from the shipped Bimbo art instead.)
-    "kiss": ("a glossy hot pink lipstick kiss print on white paper, lip mark stamp, realistic "
-             "lipstick texture with fine lip lines, shiny" + STICKER, (15, 16), "kiss_src.png",
-             0.55, "(face:1.5), (portrait:1.5), hair, eyes, nose, skin, head"),
-    "pill": ("a single oblong medicine capsule lying horizontally, elongated two-part gel "
-             "capsule, one half hot pink one half pastel pink, glossy" + STICKER, (23, 24),
-             (512, 512), 1.0, "sphere, ball, round, egg, circle"),
-    "heart": ("a single puffy heart shape covered in sparkly pink glitter, sequins, shiny" +
-              STICKER, (31, 32), (512, 512), 1.0),
-    # (Seeds 41-42 asked for a "french maid apron bow" and drew people: deleted.)
-    "bow": ("a single black satin gift ribbon bow, glossy black silk ribbon tied in a bow, "
-            "two loops and two tails, still life object" + STICKER, (43, 44), (512, 512), 1.0,
-            "(person:1.6), (girl:1.6), woman, face, hair, dress, apron, clothing, model"),
-    "goth": ("ornate gothic damask wallpaper, black velvet and deep crimson brocade, baroque "
-             "flourishes, rich texture, symmetrical, dark moody, high detail", (51, 52),
-             "goth_src.png", 0.62),
-    "hypno": ("hypnotic glowing spiral, neon hot pink and electric cyan swirl on black, "
-              "psychedelic vortex, smooth gradients, centered, symmetrical", (61, 62),
-             "hypno_src.png", 0.55),
+    "bimbo_wall": ("glossy hot pink liquid satin waves, flowing pink silk folds with gold "
+                   "shimmer, scattered glitter sparkles and pink bokeh" + WALL,
+                   (201, 202), WIDE, 1.0, NOTHING),
+    "pill_wall": ("soft pink and magenta gradient glow, dreamy blurred bokeh circles, "
+                  "translucent bubbles, clean modern" + WALL, (211, 212), WIDE, 1.0,
+                  NOTHING + ", pills"),
+    "sissy_wall": ("flowing pastel lavender and lilac satin fabric waves, delicate white lace "
+                   "edges, tiny sparkles, dreamy romantic" + WALL, (221, 222), WIDE, 1.0,
+                   NOTHING),
+    "maid_wall": ("flowing black silk satin waves with delicate ivory white lace trim and tiny "
+                  "gold glints, elegant black and ivory luxury" + WALL, (231, 232), WIDE, 1.0,
+                  NOTHING),
+    "goth_wall": ("dark swirling smoke and mist, deep crimson and black, faint glow of a full "
+                  "moon, scattered red rose petals, gothic moody" + WALL, (241, 242), WIDE, 1.0,
+                  NOTHING),
+    "hypno_wall": ("hypnotic neon spiral, concentric swirling rings, deep violet, hot magenta "
+                   "and electric cyan glowing lines, psychedelic, perfectly centered, "
+                   "symmetrical", (251, 252), (640, 640), 1.0, NOTHING),
 }
-
-
-def _inputs() -> None:
-    """img2img sources from the current theme art, into ComfyUI/input."""
-    dst = os.path.join(COMFY_DIR, "input")
-    os.makedirs(dst, exist_ok=True)
-    g = Image.open(os.path.join(ROOT, "themes", "Goth_damask.jpg")).convert("RGB")
-    g.resize((512, 800), Image.LANCZOS).save(os.path.join(dst, "goth_src.png"))
-    # One kiss from the shipped Bimbo pattern, on white, as the kiss guide.
-    b = Image.open(os.path.join(ROOT, "themes", "Bimbo_kisses.gif"))
-    b.seek(0)
-    kiss = b.convert("RGB").crop((212, 80, 293, 136))
-    import numpy as np
-    a = np.asarray(kiss).astype(np.int16)
-    bg = np.array([255, 211, 234])
-    near = np.abs(a - bg).sum(axis=2) < 60
-    a[near] = 255
-    kiss = Image.fromarray(a.astype(np.uint8)).resize((400, 277), Image.LANCZOS)
-    canvas = Image.new("RGB", (512, 512), "white")
-    canvas.paste(kiss, (56, 117))
-    canvas.save(os.path.join(dst, "kiss_src.png"))
-    h = Image.open(os.path.join(ROOT, "themes", "Hypno_spiral.gif"))
-    h.seek(0)
-    h.convert("RGB").resize((512, 512), Image.LANCZOS).save(os.path.join(dst, "hypno_src.png"))
 
 
 def _workflow(prompt: str, seed: int, size, denoise: float, prefix: str,
@@ -124,10 +105,12 @@ def main(names) -> None:
             break
         except OSError:
             time.sleep(5)
-    _inputs()
-    for name in names:
-        prompt, seeds, size, denoise, *extra = JOBS[name]
-        for seed in seeds:
+    # One picture of every theme first, then the second variations.
+    order = [(n, sd) for k in range(max(len(JOBS[n][1]) for n in names))
+             for n in names if k < len(JOBS[n][1]) for sd in (JOBS[n][1][k],)]
+    for name, seed in order:
+        prompt, _seeds, size, denoise, *extra = JOBS[name]
+        if True:
             dest = os.path.join(OUT, f"{name}_{seed}.png")
             if os.path.exists(dest):
                 print("have", dest, flush=True)

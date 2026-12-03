@@ -5,16 +5,14 @@ either in the public domain / CC0 (credit given anyway) or under a Creative
 Commons license that allows changing and redistributing it with credit, as
 noted for each one.
 
-## Bimbo — `Bimbo_kisses.gif`
+## Bimbo — `Bimbo_glitter.gif`
 
-- Source: "Lipstick stain png sticker, transparent", rawpixel —
-  <https://www.rawpixel.com/image/7133143/png-sticker-public-domain>
-- License: CC0 1.0 Public Domain —
-  <https://creativecommons.org/publicdomain/zero/1.0/>
-- Changes: the kiss print was cut out of its preview background, recolored
-  (reds, hot pinks, berry), scattered densely at varied sizes and angles into
-  a seamless repeating tile on the theme's pink, and lightly animated (a soft
-  pulse).
+- Made for Caption Creator with AI: the base picture was generated on a local
+  PC with Stable Diffusion — the DreamShaper 8 model (CreativeML OpenRAIL-M)
+  with the LCM LoRA for SD 1.5 — from a text prompt (no source images), by
+  `tools/gen_theme_art.py`; `tools/build_theme3.py` animates it.
+- Animation (drawn in code): rising glitter, twinkling stars and a soft light
+  sweep, looping.
 
 ## Hypno — `Hypno_spiral.gif`
 
@@ -54,13 +52,11 @@ noted for each one.
   outlines, scattered into a seamless tile over black polka dots on white,
   and lightly animated (a gentle wobble).
 
-## Sissy — `Sissy_hearts.gif`
+## Sissy — `Sissy_ribbons.gif`
 
-- Source: "Sparkling pink heart.gif" by Hotwiki (English Wikipedia), via
-  Wikimedia Commons — <https://commons.wikimedia.org/wiki/File:Sparkling_pink_heart.gif>
-- License: CC BY-SA 3.0 — <https://creativecommons.org/licenses/by-sa/3.0/>
-- Changes: cropped, recolored to violet, orchid and lilac, scattered at
-  varied sizes and angles into a seamless tile over lavender dots, each heart
-  twinkling on its own beat, with soft white star twinkles added (drawn for
-  this theme). As a derivative, `Sissy_hearts.gif` is likewise licensed
-  CC BY-SA 3.0.
+- Made for Caption Creator with AI: the base picture was generated on a local
+  PC with Stable Diffusion — the DreamShaper 8 model (CreativeML OpenRAIL-M)
+  with the LCM LoRA for SD 1.5 — from a text prompt (no source images), by
+  `tools/gen_theme_art.py`; `tools/build_theme3.py` animates it.
+- Animation (drawn in code): small hearts drifting down, twinkles and a soft
+  light sweep, looping.
