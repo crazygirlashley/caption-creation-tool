@@ -17,19 +17,27 @@ fades away (Saved notes have **Show in folder**).
 
 ## Screenshots
 
+**Start page** — four ways in, and your recent pictures and projects:
+
+![Start page](docs/screenshots/28-start-page.png)
+
 **Caption Builder** — a picture with its caption panel (a *cga*-style format, panel color picked from the picture):
 
 ![Caption Builder with a cga-style caption](docs/screenshots/01-caption-builder-cga.png)
+
+**Format gallery** — the button beside the format list draws every format on your picture with your caption; click one to use it:
+
+![Format gallery](docs/screenshots/29-format-gallery.png)
 
 **X-Change format** — title and tagline on the picture, pill presets, and a wide picture captioned below (Vertical):
 
 ![X-Change caption in the Caption Builder](docs/screenshots/02-caption-builder-xchange.png)
 
-**Editor** — a full-width writing view with the AI writing tools and a live preview:
+**Editor** — a full-width writing view; **Write with AI** opens as a panel beside the story it writes (here with three takes to choose from):
 
 ![Editor with the AI writing panel](docs/screenshots/03-editor-ai-writing.png)
 
-**Write with AI** — story length (from ~60 to 1000+ words), writing style, and an **X-Change pill** choice that writes a proper X-Change story for that pill:
+**Write with AI** — story length (from ~60 to 1000+ words), writing style, an **X-Change pill** choice that writes a proper X-Change story for that pill, **Write to fit the picture**, and **Takes** — write 2 or 3 versions and flip between them:
 
 ![Write with AI dialog](docs/screenshots/04-write-with-ai.png)
 
@@ -101,9 +109,17 @@ fades away (Saved notes have **Show in folder**).
 
 ![AI writer settings](docs/screenshots/23-ai-writer-settings.png)
 
-**Send to DeviantArt** — title, description, tags, mature rating, gallery folders and AI flag, straight from the app:
+**Send to DeviantArt** — title, description, suggested tags you click on and off, mature rating, gallery folders, AI flag, and **Post later**:
 
 ![Send to DeviantArt](docs/screenshots/21-send-to-deviantart.png)
+
+**Posting queue** — posts scheduled with Post later, posted to your gallery when their time comes (File → DeviantArt posting queue):
+
+![DeviantArt posting queue](docs/screenshots/31-posting-queue.png)
+
+**Batch** — caption a whole folder: each picture gets a caption written to fit it and is saved in the current format, numbered as series parts (File → Batch: caption a folder):
+
+![Batch: caption a folder](docs/screenshots/30-batch.png)
 
 **Series** — number your parts and title them automatically:
 
@@ -112,6 +128,10 @@ fades away (Saved notes have **Show in folder**).
 **Theme editor** — make your own theme, with its own colors and background picture:
 
 ![Theme editor](docs/screenshots/19-theme-editor.png)
+
+**Keyboard shortcuts** — Ctrl+/ anywhere:
+
+![Keyboard shortcuts](docs/screenshots/32-keyboard-shortcuts.png)
 
 **What's new** — shown once after each update:
 
@@ -135,6 +155,10 @@ fades away (Saved notes have **Show in folder**).
 - **Pill presets** — Pink, Blue, and Purple with matching background and stroke colors
 - **Caption panel** — auto-fit text sizing (measured at the final output resolution, so fitted text never spills past the panel; words too long for the panel, like URLs, wrap mid-word), fractional font sizes in 0.25 steps (any value can be typed), left/center/right alignment, bold, stroke; choose from every font installed on your system. Caption text is drawn at full output resolution rather than upscaled with the image, so it stays sharp on small sources
 - **Caption side** — for horizontal-layout formats, place the caption panel to the left or right of the image (defaults to right); hidden for vertical-layout formats, which always caption below the image
+- **Format gallery** — the button beside the format list shows every format drawn on your picture with your caption (filled in as each is drawn); click one to use it. Your own tweaks are put back exactly as they were
+- **Style undo** — in the Caption Builder, **Ctrl+Z / Ctrl+Y** outside the text boxes undo and redo changes to the look (fonts, colors, layout, framing, text boxes…); the caption text keeps its own undo in its box
+- **Batch: caption a folder** — **File → Batch** opens each picture in a folder in turn, has the AI write a caption to fit it (needs the AI writer and a picture model — or uses your current caption for all), renders it in the current format and saves a PNG plus the story as a `.txt`. Give a series name to number them as parts ("Runway Week Part 1", "Part 2"…, also used as the header title). Pictures already used in a saved caption are skipped (on by default), and every save is logged as used. A small window shows progress, with **Stop**
+- **Keyboard shortcuts** — **Ctrl+/** anywhere (or ⚙ Settings → Keyboard shortcuts) lists them all
 - **Save/Save As formats** — tweak any format's settings and save them under the same name or as a brand-new format; new formats you create are personal and stay out of version control by default
 - **Title & tagline sizes** — accept fractional sizes (0.5 steps, any value can be typed). **Scale title & tagline with image** (Header or Footer tab, saved with the format; off by default) treats the sizes as meant for a 400×300 image and scales them to the real one (by its relatively smaller side, so a tall, narrow clip doesn't get a giant title), so they keep the same proportion on a small GIF and a large photo; a title that would still be wider than the picture shrinks to fit, and a tagline shrinks before it wraps — the footer-linked watermark follows
 - **X-Change text effects** — drop shadow and stroke on all overlaid text; defaults to Tahoma Bold for the caption body and Aardvark Cafe for the title and tagline (optional install)
@@ -180,7 +204,7 @@ fades away (Saved notes have **Show in folder**).
 - **Single-Frame Preview toggle** — a toolbar checkbox, shown only for GIF/MP4 sources, to manually switch between a live full-animation preview and a lightweight single-frame preview at any time — useful on lower-end machines even for files too small to trigger the automatic large-file prompt
 - **🔎 Find Online** (a view beside Editor, Caption Builder and AI Art — Ctrl+4; your results stay put while you switch views; each post is tagged with its site, and **Sites** buttons show one site's results) — search [Barnorama](https://www.barnorama.com), [AcidCow](https://acidcow.com), [Wikimedia Commons](https://commons.wikimedia.org) (freely licensed photos) and, with Mature on, [sex.com](https://www.sex.com) (pictures and GIFs, grouped into one result each; male search terms search its male section), [redgifs](https://www.redgifs.com) and [pornpics](https://www.pornpics.com) from inside the app for source images/GIFs. The query defaults to physical-description keywords (hair color, gender, body type, age, clothing) pulled from your current caption text, and results are ranked by how well their titles match it (hair color first). Posts about big-name celebrities are filtered out (a ~2,800-name list built from Wikidata — actors, singers, models, presenters, YouTubers, star athletes, major politicians and the biggest adult stars — plus titles that are about celebrities); ordinary people, models and performers are fine. Results group the actual images from each matching post under its title, wrapped to the window's width — click one to see it large on the right (GIFs play) with a link to its post, and **Use this picture** (or double-click a result) loads it as the source and goes to the Caption Builder; **All N images** opens the rest of a post's pictures right there. Built for finding photos of one attractive person: both sites are searched at once and results appear as each answers, multi-word queries also search their most distinctive word ("brunette woman" no longer collapses to a handful of off-topic posts), person galleries rank above memes and listicles, anything framed around children or teens is never shown, a **Single person only** filter (on by default) uses on-device face detection (OpenCV YuNet) to hide group shots, memes and screenshots, and a **No text** filter (on by default) uses on-device text detection (PP-OCRv3) to hide pictures that already have a caption, meme text or a big watermark/promo overlay — a small corner watermark is allowed; a **Hide used** filter (on by default) hides pictures and GIFs you've already used in a saved or exported caption — every Save and DeviantArt export logs the picture in `used_media.csv` by its link and a small fingerprint of the picture itself, so the same GIF re-hosted on another site, or one you opened from disk, is caught too (turn it off to see them tagged **USED**); each post says how many it hid and why — previews are small, cached, and tagged **GIF** when animated. Each result group has a **More like this** button that searches for similar galleries using that post's descriptive words. Filters next to the search box: **GIFs only** shows only animated results, and **Mature** decides whether explicit (porn) results are included — on, it also searches **sex.com**, **redgifs.com** (clips, which open as short videos; drawn, teen-tagged and celebrity-tagged clips skipped), **pornpics.com** (photo galleries), **xgroovy.com** (GIFs, which open as short videos, and photo albums) and **porngifs.com** (matched to its tags), and every result from those sites is marked **🔞 MATURE**; off, those sites are skipped and posts with explicit titles are hidden (judged from titles, so a revealing picture can still slip through). **✨ Search ideas from the story** has your local AI writer read the caption and suggest searches for how the main character looks by the end — click one to search it. Searches never ask for minors (they're refused), and big-name celebrity tags aren't used
 - **Title Archive** — File → Title Archive keeps every story title you've used so a new caption doesn't repeat one. Import your list (an Excel .xlsx — every sheet's **Title** column, with Date and URL columns if it has them — a .csv, or a .txt with one title per line), pull every title from your DeviantArt gallery with **Update from DeviantArt**, or add titles by hand. Type a title in **Check a title** to see whether it's been used; matching ignores case, punctuation and tags like "(TG Caption)", catches near misses ("Sister's Wardrobe" vs "Sisters Wardrobe"), and treats a new part of a series ("Part 3") as a new title. Save suggests the caption's title as the file name and warns before saving under a used one; Send to DA warns as you type the title. Saved captions (optional) and every Sta.sh upload and publish are added automatically. Kept in `title_archive.json` next to the app (never committed)
-- **DeviantArt integration** — save finished output to Sta.sh (DeviantArt's private storage area) with one click; publish to gallery when ready. The Send dialog takes **tags**, **gallery folders** (any number, subfolders included, premium and watchers-only folders marked — like DeviantArt's own submit page), **More options** (Feature, free download, NoAI, display size and watermark, Creative Commons license, location, a Sta.sh stack to group drafts in, and the picture's source link as the original), **Image is AI-generated** and **Allow comments**, and marks the post **mature** by default (strict or moderate, with the reasons: nudity, sexual themes, violence, language) as DeviantArt requires for adult work; the publish window says exactly how it will be posted
+- **DeviantArt integration** — save finished output to Sta.sh (DeviantArt's private storage area) with one click; publish to gallery when ready. The Send dialog takes **tags**, **gallery folders** (any number, subfolders included, premium and watchers-only folders marked — like DeviantArt's own submit page), **More options** (Feature, free download, NoAI, display size and watermark, Creative Commons license, location, a Sta.sh stack to group drafts in, and the picture's source link as the original), **Image is AI-generated** and **Allow comments**, and marks the post **mature** by default (strict or moderate, with the reasons: nudity, sexual themes, violence, language) as DeviantArt requires for adult work; the publish window says exactly how it will be posted. **Post later** schedules it instead: pick a date and time and it's uploaded and published to your gallery then — see below
 - **Autosave & recovery** — your session is autosaved every 30 seconds while it changes; if the app doesn't close normally, it offers your work back the next time it starts
 - **⚙ Settings page** — Settings opens a page (like the views) with **Look & theme** (every theme shown as a preview — click one), **AI writer**, **DeviantArt** (log in or out, Client ID) and **What's new**; **Esc**, **← Back to work** or the Settings button again returns to what you were doing
 - **What's new** — after an update the app shows what changed, once; ⚙ Settings → What's new shows it again (any version)
@@ -317,6 +341,16 @@ Small models sometimes break down mid-story into gibberish (words falling apart
 into bits of letters); when that happens the writing is stopped and taken back,
 with a note to try again.
 
+**Takes:** set **Takes** to 2 or 3 and **Write** writes that many versions one
+after another (each replaces the caption), then shows **Take 1 / 2 / 3** buttons
+to flip between them — keep the one you like, or edit it. Each switch is one
+undo step.
+
+**🖼 Caption this picture** (in the Editor, and at the top of the Caption
+Builder's **✨ AI Edit** menu) does it in one step: the picture model looks at
+your picture and the AI writes a caption story to fit it, with the panel's
+usual length, style and takes. It needs a picture model (Settings → AI writer).
+
 It runs on **your own computer** with an open-source model, so it will write
 explicit adult content and nothing is sent to a hosted AI service.
 
@@ -415,6 +449,7 @@ ComfyUI, **This PC** is set from your hardware:
 
 | Preset | For | Size | Notes |
 |---|---|---|---|
+| Fast draft | no graphics card, trying a prompt | 384×512 | 5 LCM steps — needs an LCM model or the LCM LoRA ticked; a minute or two a picture. Make the keeper again with Light |
 | Light | no graphics card (CPU) | 512×768 | SD 1.5-size models; ~1–2 min per step on a CPU with 8 GB RAM — use an LCM model or the LCM LoRA (6 steps), one picture at a time, other big programs closed |
 | Standard | 6–10 GB graphics card | 832×1216 | SDXL / Pony-size models; 10–40 s a picture |
 | High | 12 GB+ graphics card | 1024×1536 | SDXL / Pony / Flux-size models; GIFs work well |
@@ -423,6 +458,12 @@ On a PC without a graphics card, use the ComfyUI Windows portable build's
 **run_cpu.bat** (or AUTOMATIC1111 / Forge with `--use-cpu all --no-half
 --api`), an SD 1.5-size model, and Light. Fast "LCM", "Turbo" or "Lightning"
 models need far fewer steps — set **Steps** to 4–8 and **CFG** to 1–2.
+
+After the first picture with a model, the progress shows how long it should
+take on your PC ("1:23 of about 3:40"), learned from how fast that model went
+before. Pressing **Make it** while a picture is being made adds it to a
+**queue** that runs in order — line up a few and leave it; **Stop** stops the
+current one and clears the queue.
 
 **✨ From my story** has your AI writer describe the story's woman (after her
 change) as a picture prompt. **GIF** uses your own ComfyUI text-to-video
@@ -459,6 +500,10 @@ Caption Creator can save finished images, GIFs, and videos directly to Sta.sh �
 4. Click **Send to DA…** — a dialog prompts for a **Title** (required; starts with the title you last saved this caption under, and warns if the Title Archive has it already) and a **Description** (pre-filled as `Image Source: <link>` — or `AI generated` when the picture didn't come from a link — a blank line, `Transcript:` and your caption text; sent as DeviantArt's artist comments) and **Tags** — **✨ Suggest tags** has your AI pick them for the story from the tags TG caption posts on DeviantArt use most (read from DeviantArt and cached for a week in `da_common_tags.json`); if you started from a video, you'll also choose to upload as **MP4** or **GIF** (defaults to MP4); all are editable before sending
 5. The file uploads to Sta.sh, DeviantArt's private storage area
 6. Click **Publish to Gallery** in the confirmation dialog to make it public
+
+**Tag suggestions:** **✨ Suggest tags** reads the title, the story and — with a picture model — the picture itself. Without the AI writer or a DeviantArt login it still works, finding tags from the words (bimbo, X-Change, maid, hypnosis…). Suggestions appear as chips under the box: click one to add or remove it; what you typed is never replaced (an empty box is filled with them).
+
+**Post later:** in the Send dialog choose **When: Post later at** and a time (`YYYY-MM-DD HH:MM`, your time; tomorrow 20:00 is filled in). The picture is rendered right away and kept in `da_queue/`; at that time it's uploaded and published to your gallery with everything you chose (tags, folders, mature rating…). Caption Creator has to be open for that — a post whose time passed while it was closed goes within a minute of opening it. **File → DeviantArt posting queue** lists the waiting, posted and failed ones, with **Post now**, **Change time** and **Remove** (a failed post says why, e.g. not logged in, and can be retried).
 
 Click **Log Out** to clear the cached token (with a confirmation prompt) if you need to re-authorize or switch accounts. Tokens are saved to `da_tokens.json` and refreshed automatically (valid for 3 months). Your Client ID is saved to `da_settings.json`. Both files are excluded from version control.
 
