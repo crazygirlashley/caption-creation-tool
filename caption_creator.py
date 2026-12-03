@@ -284,6 +284,30 @@ _WHATS_NEW = {
              "in the status bar instead of a temp file name"),
             ("Find Online start page", "before you search: your recent searches (and one from "
              "your story) to click"),
+            ("Busy bar", "a slim bar under the toolbar moves while something long is running "
+             "(exporting, writing, making a picture, searching, a batch), and views fade in "
+             "when you switch"),
+            ("Keyboard shortcuts", "Ctrl+/ (or Settings → Keyboard shortcuts) lists every "
+             "shortcut"),
+            ("Themed fonts stay readable", "with a decorative theme font, typing fields, numbers "
+             "and file names stay in the plain UI font, so no missing-symbol boxes"),
+        ]),
+        ("Making captions faster", [
+            ("Format gallery", "the button beside the format list shows every format drawn on "
+             "your picture with your caption — click one to use it"),
+            ("Style undo", "Ctrl+Z / Ctrl+Y in the Caption Builder (outside the text boxes) "
+             "undo and redo changes to the look — fonts, colors, layout, framing, boxes"),
+            ("Batch: caption a folder", "File → Batch opens each picture in a folder, writes a "
+             "caption to fit it (or uses yours), and saves it in the current format, numbered "
+             "as series parts if you like; pictures you've used are skipped"),
+        ]),
+        ("DeviantArt", [
+            ("Post later", "Send to DA… → When: Post later at a date and time; it's posted to "
+             "your gallery then (while the app is open, or as soon as it's next opened). File "
+             "→ DeviantArt posting queue lists them — Post now, Change time, Remove"),
+            ("Better tag suggestions", "Suggest tags reads the picture too, works without the "
+             "AI or a DeviantArt login (tags found from the words), and shows suggestions as "
+             "chips you click on and off instead of replacing what you typed"),
         ]),
         ("Themes", [
             ("Backgrounds belong to themes", "Settings → Background is gone: each theme brings "
@@ -292,6 +316,10 @@ _WHATS_NEW = {
              "own theme, \"<Theme> (my background)\""),
         ]),
         ("AI writing", [
+            ("Several takes", "Write with AI → Takes: 2 or 3 writes that many versions and "
+             "lets you flip between Take 1 / 2 / 3 to keep the one you like"),
+            ("Caption this picture", "one step in the Editor (and the Builder's AI Edit menu): "
+             "the picture model looks at your picture and the AI writes a story to fit it"),
             ("Genres", "Write with AI has a Genre choice with each genre's rules built in, and "
              "options for the story: Auto Closet (the smart wardrobe that scans, transforms "
              "and dresses whoever's inside), TG Glue (anything glued on becomes real once it "
@@ -314,6 +342,11 @@ _WHATS_NEW = {
             ("Models and LoRAs", "pick a model, add LoRAs with a strength, and download "
              ".safetensors models or LoRAs by link (Hugging Face, Civitai)"),
             ("From my story", "your AI writer turns the story into the picture prompt"),
+            ("Fast draft", "a preset for PCs without a graphics card: small pictures in 5 steps "
+             "(with an LCM model or LoRA) to try out a prompt in a minute or two"),
+            ("Time estimate and queue", "after the first picture the progress shows \"1:23 of "
+             "about 3:40\" for this model on your PC, and pressing Make while one is being "
+             "made queues it (Stop clears the queue)"),
             ("GIFs", "from your own ComfyUI AnimateDiff workflow"),
             ("Genres", "pick the story's genre and the picture fits it — the Auto Closet's "
              "wardrobe and outfit, a TG Virus quarantine room, an X-Change pill box, TG Glue "
@@ -13878,6 +13911,9 @@ class CaptionApp:
         try:
             for name in list(self._formats):
                 try:
+                    # Each format as saved: a vertical one (cga vert) would
+                    # otherwise leave the Vertical switch on for the next.
+                    self._vertical_var.set(self._formats[name].get("layout") == "vertical")
                     self._format_var.set(name)
                     raw = self._gather_raw_params()
                 except Exception:
@@ -13926,9 +13962,11 @@ class CaptionApp:
             cell = tk.Frame(grid, bg=c["bg"])
             cell.grid(row=i // cols, column=i % cols, padx=6, pady=6)
             sel = name == current
-            lbl = tk.Label(cell, image=blank, bg=acc["accent"] if sel else c["bg"],
-                           bd=3 if sel else 2, relief="solid" if sel else "flat",
-                           cursor="hand2", width=size, height=size)
+            lbl = tk.Label(cell, image=blank, bg=c["bg"], bd=2, relief="flat",
+                           highlightthickness=3 if sel else 0,
+                           highlightbackground=acc["accent"], highlightcolor=acc["accent"],
+                           cursor="hand2", width=size, height=size, text="Drawing…",
+                           compound="center", fg="#8a8a8a", font=themes.data_font(self.root))
             lbl.pack()
             ttk.Label(cell, text=name, font=themes.data_font(self.root)).pack(pady=(3, 0))
 
@@ -13966,7 +14004,7 @@ class CaptionApp:
                     if win.winfo_exists() and tiles[name].winfo_exists():
                         ph = ImageTk.PhotoImage(im)
                         win._imgs.append(ph)
-                        tiles[name].config(image=ph)
+                        tiles[name].config(image=ph, text="")
                 self.root.after(0, _show)
         threading.Thread(target=_work, daemon=True).start()
 

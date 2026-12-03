@@ -293,6 +293,15 @@ class FormatGalleryTests(unittest.TestCase):
         self.assertGreaterEqual(len(raws), 5)
         self.assertEqual(APP._format_var.get(), "Standard")
         self.assertEqual(int(APP._stroke_width_var.get()), 3)
+        self.assertFalse(APP._vertical_var.get())     # not left on by a vertical format
+        names = [n for n, _r in raws]
+        layouts = {n: r.get("layout") for n, r in raws}
+        for n in names:                    # each read with its own layout
+            want = "vertical" if APP._formats[n].get("layout") == "vertical" else None
+            if want:
+                self.assertEqual(layouts[n], "vertical", n)
+            elif APP._formats[n].get("layout") != "overlay":
+                self.assertEqual(layouts[n], "horizontal", n)
 
     def test_gallery_tiles_pick_a_format(self):
         APP._load_source(APP._test_pic)

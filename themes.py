@@ -658,6 +658,14 @@ def _apply_custom_ttk(style: ttk.Style, c: dict) -> None:
                      bordercolor=c["border"], arrowcolor=c["fg"])
     style.configure("TSeparator", background=c["border"])
     style.configure("TPanedwindow", background=c["bg"])
+    # Lists (the posting queue, the title archive): rows on the input color.
+    style.configure("Treeview", background=c["input_bg"], fieldbackground=c["input_bg"],
+                    foreground=c["fg"], bordercolor=c["border"])
+    style.map("Treeview", background=[("selected", c.get("accent", "#c45ab3"))],
+              foreground=[("selected", c.get("accent_fg", "#ffffff"))])
+    style.configure("Treeview.Heading", background=c["panel"], foreground=c["fg"],
+                    bordercolor=c["border"])
+    style.map("Treeview.Heading", background=[("active", c["panel"])])
 
 
 def _apply_options(root: tk.Tk, c: Optional[dict]) -> None:
