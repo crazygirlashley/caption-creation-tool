@@ -6848,6 +6848,10 @@ class CaptionApp:
         if self._ai_edit_cancel is not None:
             menu.add_command(label="■ Stop editing", command=self._ai_edit_cancel.set)
             return
+        menu.add_command(label="🖼  Caption this picture (write a story to fit it)",
+                         command=self._caption_this_picture,
+                         state="normal" if self._frames else "disabled")
+        menu.add_separator()
         _s, _e, text = self._ai_edit_target()
         scope = "selection" if self._text_target().tag_ranges("sel") else "caption"
         if not text.strip():
@@ -7556,7 +7560,14 @@ class CaptionApp:
         status = ttk.Label(body, text="", foreground="#888", wraplength=wrap)
         status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
         btns = ttk.Frame(body)
-        btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        btns.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Label(btns, text="Takes:").pack(side="left")
+        takes_var = tk.StringVar(value=str(getattr(self, "_ai_last_takes", 1)))
+        tooltip(ttk.Combobox(btns, textvariable=takes_var, values=("1", "2", "3"),
+                             state="readonly", width=3),
+                "Write 2 or 3 versions one after another, then pick the one you like\n"
+                "(more takes replace the caption)").pack(side="left", padx=(6, 0))
+        takes_row = ttk.Frame(body)        # shown once there's more than one take
         gen_btn = ttk.Button(btns, text="✍  Write", style="Accent.TButton")
         tooltip(gen_btn, "Write the story  (Ctrl+Enter)")
         stop_btn = ttk.Button(btns, text="Stop", state="disabled")
@@ -7565,7 +7576,36 @@ class CaptionApp:
         stop_btn.pack(side="right", padx=(0, 6))
         gen_btn.pack(side="right", padx=(0, 6))
 
-        state = self._writer_state = {"cancel": None, "words": 0}
+        state = self._writer_state = {"cancel": None, "words": 0, "takes": [],
+                                      "takes_left": 0}
+        take_var = tk.IntVar(value=0)
+
+        def _show_take() -> None:
+            """Put the chosen take into the caption (one undo step)."""
+            i = take_var.get()
+            target = state.get("target") or self._text_target()
+            if not (0 <= i < len(state["takes"])) or not target.winfo_exists():
+                return
+            target.edit_separator()
+            target.delete("1.0", "end")
+            target.insert("1.0", state["takes"][i])
+            target.edit_separator()
+            self._sync_editor_to_caption()
+            self._safe_refresh()
+
+        def _show_takes_row() -> None:
+            for w in takes_row.winfo_children():
+                w.destroy()
+            if len(state["takes"]) < 2:
+                takes_row.grid_remove()
+                return
+            ttk.Label(takes_row, text="Pick a take:").pack(side="left")
+            for i in range(len(state["takes"])):
+                ttk.Radiobutton(takes_row, text=f"Take {i + 1}", value=i, variable=take_var,
+                                style="View.Toolbutton", command=_show_take).pack(
+                    side="left", padx=(6, 0))
+            take_var.set(len(state["takes"]) - 1)
+            takes_row.grid(row=8, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def _append(chunk: str) -> None:
             state["target"].insert("end-1c", chunk)
@@ -7598,11 +7638,25 @@ class CaptionApp:
                 target.config(autoseparators=True)
                 self._schedule_spellcheck()
                 self._sync_editor_to_caption()
+            ok = not err and not blocked and not cancelled
+            if ok and target.winfo_exists():
+                state["takes"].append(target.get("1.0", "end-1c"))
+            if ok and state["takes_left"] > 0 and win.winfo_exists():
+                state["takes_left"] -= 1
+                status.config(text=f"Take {len(state['takes'])} done — writing take "
+                                   f"{len(state['takes']) + 1}…")
+                self.root.after(200, _generate)
+                return
+            state["takes_left"] = 0
             if win.winfo_exists():
                 _busy(False)
+                _show_takes_row()
                 if err:
                     status.config(text="")
                     messagebox.showerror("Write with AI", err, parent=win)
+                elif len(state["takes"]) > 1 and not cancelled:
+                    status.config(text=f"{len(state['takes'])} takes — pick one below; "
+                                       "you can switch back and forth.")
                 else:
                     status.config(text="Stopped." if cancelled else
                                   "Done — edit the caption freely, or Write again for "
@@ -7758,6 +7812,7 @@ class CaptionApp:
             if not embedded:
                 _stop()
             self._ai_win = None
+            self._writer_api = None
             if embedded:
                 # Back to the sidebar. A story still being written carries
                 # on into the Editor (its callbacks check win exists).
@@ -7768,11 +7823,42 @@ class CaptionApp:
                 self._layout_editor()
             win.destroy()
 
-        gen_btn.config(command=_generate)
+        def _write() -> None:
+            n = int(takes_var.get() or 1)
+            self._ai_last_takes = n
+            state["takes"], state["takes_left"] = [], n - 1
+            if n > 1:
+                mode_var.set("replace")      # takes are whole stories to choose from
+            _show_takes_row()
+            _generate()
+
+        gen_btn.config(command=_write)
         stop_btn.config(command=_stop)
         if not embedded:
             win.protocol("WM_DELETE_WINDOW", _close)
-        prompt_box.bind("<Control-Return>", lambda _e: (_generate(), "break")[1])
+        prompt_box.bind("<Control-Return>", lambda _e: (_write(), "break")[1])
+        # For "Caption this picture" (_caption_this_picture).
+        self._writer_api = {"write": _write, "prompt_box": prompt_box, "look_var": look_var}
+
+    _ONE_STEP_PROMPT = ("A transformation caption story that fits the picture: who she is "
+                        "now, how she got this way, and a teasing last line.")
+
+    def _caption_this_picture(self) -> None:
+        """One step: the picture model describes the picture and the AI
+        writes a caption story to fit it (in the Write with AI panel, with
+        the usual style, length and takes)."""
+        if not self._frames:
+            self._toast("Caption this picture", "Open a picture first.")
+            return
+        self._open_ai_writer()
+        api = getattr(self, "_writer_api", None)
+        if not api or getattr(self, "_ai_win", None) is None:
+            return                              # not set up (or cancelled)
+        box = api["prompt_box"]
+        if not box.get("1.0", "end-1c").strip():
+            box.insert("1.0", self._ONE_STEP_PROMPT)
+        api["look_var"].set(True)
+        api["write"]()
 
     def _set_theme(self, name: str) -> None:
         if name == self._theme_name:
@@ -10985,7 +11071,13 @@ class CaptionApp:
                                          style="Accent.TButton", command=self._open_ai_writer),
                               "writer", "Write a story from a prompt…", accent=True),
                 "Describe the story and your local AI model writes it here"
-                ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+                ).grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        tooltip(self._iconize(ttk.Button(ai, text="🖼  Caption this picture",
+                                         command=self._caption_this_picture),
+                              "match", "Caption this picture"),
+                "One step: the picture model looks at your picture and the AI writes\n"
+                "a story to fit it (needs a picture model — see Settings → AI writer)"
+                ).grid(row=1, column=0, sticky="ew", pady=(0, 8))
         self._editor_ai_buttons = []
         icons = {"smooth": "✨", "shorten": "✂", "expand": "➕", "grammar": "✔", "spicy": "🔥",
                  "match": "🖼"}
@@ -11001,7 +11093,7 @@ class CaptionApp:
         actions = [(key, f"{icons.get(key, '')}  {label}")
                    for key, (label, _i) in ai_writer.EDIT_ACTIONS.items()]
         actions.append(("custom", "💬  Custom instruction…"))
-        for i, (key, label) in enumerate(actions, start=1):
+        for i, (key, label) in enumerate(actions, start=2):
             btn = tooltip(self._iconize(
                 ttk.Button(ai, text=label, command=lambda k=key: self._run_ai_edit(k)),
                 key, label.split(None, 1)[1]), tips.get(key, ""))
@@ -11011,13 +11103,13 @@ class CaptionApp:
             ttk.Button(ai, text="■  Stop", state="disabled",
                        command=lambda: self._ai_edit_cancel and self._ai_edit_cancel.set()),
             "stop", "Stop")
-        self._editor_stop_btn.grid(row=len(actions) + 1, column=0, sticky="ew", pady=(8, 0))
+        self._editor_stop_btn.grid(row=len(actions) + 2, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(ai, text="Tip: select text first to change only that part. Ctrl+Z undoes "
                            "any AI change.", style="CardMuted.TLabel", wraplength=290).grid(
-            row=len(actions) + 2, column=0, sticky="w", pady=(8, 0))
+            row=len(actions) + 3, column=0, sticky="w", pady=(8, 0))
         ttk.Checkbutton(ai, text="Check spelling & grammar", variable=self._spell_var,
                         style="Card.TCheckbutton", command=self._run_spellcheck).grid(
-            row=len(actions) + 3, column=0, sticky="w", pady=(6, 0))
+            row=len(actions) + 4, column=0, sticky="w", pady=(6, 0))
 
         self._iconize(ttk.Label(side, text="🖼 On the image", style="Heading.TLabel"),
                       "match", "On the image").grid(row=2, column=0, sticky="w", pady=(14, 6))

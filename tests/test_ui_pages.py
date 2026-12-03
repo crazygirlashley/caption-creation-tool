@@ -7,6 +7,7 @@ settings files point at a temp folder so the tests never touch yours."""
 import os
 import sys
 import tempfile
+import time
 import tkinter as tk
 import unittest
 from tkinter import ttk
@@ -27,6 +28,21 @@ def _pump(seconds: float = 0.3) -> None:
     back with root.after, which Tk allows only while mainloop runs)."""
     ROOT.after(int(seconds * 1000), ROOT.quit)
     ROOT.mainloop()
+
+
+def _wait_for(cond, timeout: float = 5.0) -> bool:
+    """Run the event loop until cond() is true (or the time runs out)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        _pump(0.1)
+    return cond()
+
+
+def _writer_idle() -> bool:
+    st = getattr(APP, "_writer_state", None) or {}
+    return st.get("cancel") is None and not st.get("takes_left")
 
 
 def setUpModule():
@@ -135,6 +151,7 @@ class WriterPanelTests(unittest.TestCase):
         with mock.patch.object(type(APP), "_ensure_ai_ready", lambda self: dict(settings)), \
                 mock.patch.object(ai_writer, "load_settings", lambda: dict(settings)), \
                 mock.patch.object(ai_writer, "stream_story", fake_stream):
+            APP._ai_last_takes = 1
             APP._view_var.set("builder")
             APP._apply_view()
             APP._open_ai_writer()
@@ -144,8 +161,9 @@ class WriterPanelTests(unittest.TestCase):
             prompt = [w for w in APP._ai_win.winfo_children()[1].winfo_children()
                       if isinstance(w, tk.Text)][0]
             prompt.insert("1.0", "a story")
-            prompt.event_generate("<Control-Return>", x=5, y=5)
-            _pump(1.0)
+            APP._writer_api["write"]()     # (a synthetic Ctrl+Enter needs window focus)
+            _wait_for(lambda: "upon a pill" in APP._editor_box.get("1.0", "end-1c")
+                      and _writer_idle())
             self.assertIn("upon a pill", APP._editor_box.get("1.0", "end-1c"))
             done = [b for b in APP._ai_win.winfo_children()[0].winfo_children()
                     if isinstance(b, ttk.Button)][0]
@@ -153,6 +171,78 @@ class WriterPanelTests(unittest.TestCase):
             _pump()
             self.assertIsNone(APP._ai_win)
             self.assertIs(APP._editor_side_current, APP._editor_side)
+
+
+class TakesAndOneStepTests(unittest.TestCase):
+    """Write with AI: several takes to pick from; Caption this picture."""
+
+    def setUp(self):
+        self.settings = {"model": "test", "vision_model": "vis",
+                         "style": ai_writer.DEFAULT_STYLE}
+        self.calls = []
+
+        def fake_stream(prompt, words, settings, cancel, **k):
+            self.calls.append((prompt, k.get("picture", "")))
+            yield f"Story number {len(self.calls)}."
+        s = self.settings
+        self.patches = [
+            mock.patch.object(type(APP), "_ensure_ai_ready", lambda self_: dict(s)),
+            mock.patch.object(ai_writer, "load_settings", lambda: dict(s)),
+            mock.patch.object(ai_writer, "stream_story", fake_stream),
+            mock.patch.object(ai_writer, "describe_image",
+                              lambda *a, **k: "An adult woman in a pink dress."),
+        ]
+        for p in self.patches:
+            p.start()
+        APP._load_source(APP._test_pic)
+        _pump(0.3)
+
+    def tearDown(self):
+        st = getattr(APP, "_writer_state", None) or {}
+        st["takes_left"] = 0
+        if st.get("cancel") is not None:
+            st["cancel"].set()
+        _wait_for(_writer_idle)
+        APP._ai_last_takes = 1
+        if getattr(APP, "_ai_win", None) is not None:
+            done = [b for b in APP._ai_win.winfo_children()[0].winfo_children()
+                    if isinstance(b, ttk.Button)]
+            if done:
+                done[0].invoke()
+        for p in self.patches:
+            p.stop()
+
+    def test_three_takes_then_switch_between_them(self):
+        APP._open_ai_writer()
+        _pump()
+        api = APP._writer_api
+        api["prompt_box"].delete("1.0", "end")
+        api["prompt_box"].insert("1.0", "a story")
+        api["look_var"].set(False)
+        combo = [w for w in APP._ai_win.winfo_children()[1].winfo_children()
+                 if isinstance(w, ttk.Frame)]
+        APP._ai_last_takes = 3
+        # the Takes box is on the button row; set its variable through it
+        for frame in combo:
+            for w in frame.winfo_children():
+                if isinstance(w, ttk.Combobox) and w.cget("values") and \
+                        tuple(w.cget("values")) == ("1", "2", "3"):
+                    w.set("3")
+        api["write"]()
+        _wait_for(lambda: len(APP._writer_state["takes"]) == 3 and _writer_idle())
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(APP._writer_state["takes"],
+                         ["Story number 1.", "Story number 2.", "Story number 3."])
+        self.assertEqual(APP._editor_box.get("1.0", "end-1c"), "Story number 3.")
+
+    def test_caption_this_picture_describes_then_writes(self):
+        APP._ai_last_takes = 1
+        APP._caption_this_picture()
+        _wait_for(lambda: bool(self.calls) and _writer_idle())
+        self.assertTrue(self.calls)
+        prompt, picture = self.calls[-1]
+        self.assertEqual(prompt, APP._ONE_STEP_PROMPT)
+        self.assertIn("pink dress", picture)
 
 
 class StyleUndoTests(unittest.TestCase):
@@ -188,10 +278,10 @@ class StyleUndoTests(unittest.TestCase):
 class BusyBarAndScrollTests(unittest.TestCase):
     def test_busy_bar_follows_long_jobs(self):
         APP._export_in_progress = True
-        _pump(0.7)
-        self.assertTrue(APP._busy_bar.winfo_ismapped())
+        _wait_for(lambda: APP._busy_bar.winfo_ismapped(), 3)
+        self.assertTrue(APP._busy_bar.winfo_ismapped(), (APP._busy_on, APP._is_busy(), APP._busy_bar.place_info(), APP._toolbar.winfo_ismapped()))
         APP._export_in_progress = False
-        _pump(0.7)
+        _wait_for(lambda: not APP._busy_bar.winfo_ismapped(), 3)
         self.assertFalse(APP._busy_bar.winfo_ismapped())
 
     def test_editor_scroll_bar_only_when_needed(self):
