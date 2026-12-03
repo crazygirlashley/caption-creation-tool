@@ -275,6 +275,38 @@ class StyleUndoTests(unittest.TestCase):
         self.assertIsNone(APP._on_style_undo_key(Ev, True))
 
 
+class FormatGalleryTests(unittest.TestCase):
+    def test_reading_every_format_leaves_the_look_alone(self):
+        APP._view_var.set("builder")
+        APP._apply_view()
+        APP._load_source(APP._test_pic)
+        APP._format_var.set("Standard")
+        APP._stroke_width_var.set(3)
+        APP._safe_refresh()
+        _pump(1.0)
+        raws = APP._format_raws()
+        _pump(0.5)
+        self.assertGreaterEqual(len(raws), 5)
+        self.assertEqual(APP._format_var.get(), "Standard")
+        self.assertEqual(int(APP._stroke_width_var.get()), 3)
+
+    def test_gallery_tiles_pick_a_format(self):
+        APP._load_source(APP._test_pic)
+        APP._format_var.set("Standard")
+        APP._show_format_gallery()
+        _pump(0.5)
+        win = APP._fmt_gallery
+
+        def desc(w):
+            return sum(([c] + desc(c) for c in w.winfo_children()), [])
+        tiles = [w for w in desc(win) if isinstance(w, tk.Label) and w.cget("cursor") == "hand2"]
+        self.assertEqual(len(tiles), len(APP._formats))
+        tiles[0].event_generate("<Button-1>")
+        _pump(0.3)
+        self.assertFalse(win.winfo_exists())
+        self.assertEqual(APP._format_var.get(), list(APP._formats)[0])
+
+
 class BusyBarAndScrollTests(unittest.TestCase):
     def test_busy_bar_follows_long_jobs(self):
         APP._export_in_progress = True

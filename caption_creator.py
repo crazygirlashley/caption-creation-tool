@@ -877,7 +877,8 @@ _GLYPHS = {"editor": 0xE70F, "builder": 0xEB9F, "ai": 0xE790, "find": 0xE721,
            "look": 0xE790, "writer": 0xE70F, "da": 0xE724, "whatsnew": 0xE734,
            "smooth": 0xE7E6, "shorten": 0xE8C6, "expand": 0xE710, "grammar": 0xE73E,
            "spicy": 0xEB51, "match": 0xEB9F, "custom": 0xE8BD, "stop": 0xE711,
-           "sparkle": 0xE945, "file": 0xE8A5, "keys": 0xE765}
+           "sparkle": 0xE945, "file": 0xE8A5, "keys": 0xE765,
+           "formats": 0xF0E2}
 
 
 @functools.lru_cache(maxsize=128)
@@ -3877,8 +3878,13 @@ class CaptionApp:
         self._fmt_combo = ttk.Combobox(fmt_bar, textvariable=self._format_var,
                                        values=list(self._formats.keys()),
                                        width=14, state="readonly")
-        self._fmt_combo.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._fmt_combo.pack(side="left", fill="x", expand=True, padx=(0, 4))
         tooltip(self._fmt_combo, "Caption format — layout, fonts and colors")
+        tooltip(self._iconize(ttk.Button(fmt_bar, style="Small.TButton",
+                                         command=self._show_format_gallery),
+                              "formats", ""),
+                "See every format on this picture and pick one").pack(side="left",
+                                                                     padx=(0, 6))
         # Compact buttons — the side panel is narrow.
         tooltip(ttk.Button(fmt_bar, text="Apply", style="Small.TButton",
                            command=lambda: self._safe_refresh(debounce_ms=0)),
@@ -13538,6 +13544,115 @@ class CaptionApp:
             return
         self._write_format_file(name, data)
 
+    # ------------------------------------------------------------------
+    # Format gallery — every format drawn on the current picture.
+    # ------------------------------------------------------------------
+    _FMT_THUMB = 170
+
+    def _format_raws(self) -> list:
+        """[(format name, raw render params)] for every format, read by
+        switching to each in turn; the look is then put back exactly as it
+        was (the style-undo snapshot)."""
+        snap = self._style_snapshot()
+        orig = self._format_var.get()
+        out = []
+        self._style_restoring = True
+        self._fmt_capture = True
+        try:
+            for name in list(self._formats):
+                try:
+                    self._format_var.set(name)
+                    raw = self._gather_raw_params()
+                except Exception:
+                    log.exception("FORMAT_THUMB_READ  %s", name)
+                    raw = None
+                if raw is not None:
+                    out.append((name, raw))
+        finally:
+            self._fmt_capture = False
+            try:
+                if snap is not None:
+                    self._apply_project(snap, style_only=True)
+                else:
+                    self._format_var.set(orig)
+            finally:
+                self.root.after(800, lambda: setattr(self, "_style_restoring", False))
+        return out
+
+    def _show_format_gallery(self) -> None:
+        if not self._frames:
+            self._toast("Formats", "Open a picture first — the formats are shown on it.")
+            return
+        old = getattr(self, "_fmt_gallery", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        c = themes.classic_colors(self._theme_name)
+        acc = themes.accent(self._theme_name)
+        win = self._fmt_gallery = tk.Toplevel(self.root)
+        win.title("Formats")
+        win.transient(self.root)
+        win.configure(bg=c["bg"])
+        win.bind("<Escape>", lambda _e: win.destroy())
+        ttk.Label(win, text="Click a format to use it on this picture.",
+                  padding=(14, 10, 14, 4)).pack(anchor="w")
+        grid = tk.Frame(win, bg=c["bg"])
+        grid.pack(padx=10, pady=(0, 12))
+        current = self._format_var.get()
+        raws = self._format_raws()
+        cols = 4 if len(raws) > 6 else 3
+        tiles = {}
+        size = self._FMT_THUMB
+        blank = ImageTk.PhotoImage(Image.new("RGB", (size, size), c["input_bg"]
+                                             if str(c["input_bg"]).startswith("#") else "#333"))
+        win._imgs = [blank]
+        for i, (name, _raw) in enumerate(raws):
+            cell = tk.Frame(grid, bg=c["bg"])
+            cell.grid(row=i // cols, column=i % cols, padx=6, pady=6)
+            sel = name == current
+            lbl = tk.Label(cell, image=blank, bg=acc["accent"] if sel else c["bg"],
+                           bd=3 if sel else 2, relief="solid" if sel else "flat",
+                           cursor="hand2", width=size, height=size)
+            lbl.pack()
+            ttk.Label(cell, text=name, font=themes.data_font(self.root)).pack(pady=(3, 0))
+
+            def _pick(_e=None, name=name) -> None:
+                win.destroy()
+                if self._format_var.get() != name:
+                    self._format_var.set(name)
+                    self._toast("Format", f"Now using {name}.", ms=1800)
+            lbl.bind("<Button-1>", _pick)
+            if not sel:
+                hover_ring(lbl, lambda: self._hover_color(), lambda: c["bg"])
+            tiles[name] = lbl
+        # Center over the app.
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height()
+                                              - win.winfo_reqheight()) // 2)
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        first, _last = self._trim_range()
+        frame = self._frames[first] if first < len(self._frames) else self._frames[0]
+
+        def _work() -> None:
+            for name, raw in raws:
+                if not win.winfo_exists():
+                    return
+                try:
+                    kwargs, _size = _resolve_composite_kwargs(raw)
+                    im = build_composite(frame, **kwargs).convert("RGB")
+                    im.thumbnail((size, size), Image.LANCZOS)
+                except Exception:
+                    log.exception("FORMAT_THUMB  %s", name)
+                    continue
+
+                def _show(name=name, im=im) -> None:
+                    if win.winfo_exists() and tiles[name].winfo_exists():
+                        ph = ImageTk.PhotoImage(im)
+                        win._imgs.append(ph)
+                        tiles[name].config(image=ph)
+                self.root.after(0, _show)
+        threading.Thread(target=_work, daemon=True).start()
+
     def _on_format_change(self) -> None:
         fmt = self._format_var.get()
         data = self._formats.get(fmt, {})
@@ -13863,7 +13978,7 @@ class CaptionApp:
         latest. Spawning a thread per request instead let a dozen renders
         run at once, all fighting over the GIL, so each took several
         seconds and the preview lagged far behind the controls."""
-        if not self._frames:
+        if not self._frames or getattr(self, "_fmt_capture", False):
             return
         self._stop_anim()
 
