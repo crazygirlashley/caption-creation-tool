@@ -554,6 +554,25 @@ _NAMED_FONTS = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont",
 _original_font_families: dict = {}
 
 
+DATA_FONT = "AppDataFont"
+
+
+def data_font(root: tk.Misc) -> str:
+    """A named font that always uses the plain UI font, for labels showing
+    data (file names, percentages, the status bar) — whatever the theme's
+    font. Returns its name."""
+    try:
+        tkfont.nametofont(DATA_FONT, root=root)
+    except tk.TclError:
+        try:
+            has_ui = UI_FONT_FAMILY in tkfont.families(root)
+        except tk.TclError:
+            has_ui = False
+        tkfont.Font(root=root, name=DATA_FONT, size=UI_FONT_SIZE,
+                    family=UI_FONT_FAMILY if has_ui else "TkDefaultFont")
+    return DATA_FONT
+
+
 def _set_ui_font(root: tk.Tk, family: Optional[str]) -> None:
     """Point every Tk named font at family if it's actually available to Tk
     (checked via tkinter.font.families(), not the Windows-fonts-folder
@@ -584,7 +603,13 @@ def _set_ui_font(root: tk.Tk, family: Optional[str]) -> None:
             _original_font_families[fname] = f.cget("family")
         fallback = (UI_FONT_FAMILY if has_ui_font and fname != "TkFixedFont"
                     else _original_font_families[fname])
-        f.configure(family=resolved or fallback)
+        # Typing fields keep the plain UI font: decorative theme fonts (Bimbo's
+        # Aardvark Cafe) draw % _ @ # + = | \ as other shapes, which is fine
+        # in a heading but not in a file name, a number or a story.
+        if fname in ("TkTextFont", "TkFixedFont"):
+            f.configure(family=fallback)
+        else:
+            f.configure(family=resolved or fallback)
         if fname in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
             f.configure(size=UI_FONT_SIZE)
 

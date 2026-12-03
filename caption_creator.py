@@ -3775,9 +3775,11 @@ class CaptionApp:
         # ---- Status bar (bottom) — DA login state and current file info ----
         status_bar = ttk.Frame(self.root, padding=(6, 3))
         status_bar.pack(side="bottom", fill="x")
-        self._da_status_label = ttk.Label(status_bar, text="DA: not logged in", foreground="#999")
+        self._da_status_label = ttk.Label(status_bar, text="DA: not logged in", foreground="#999",
+                                          font=themes.data_font(self.root))
         self._da_status_label.pack(side="left", padx=(0, 2))
-        self._status = ttk.Label(status_bar, text="No file loaded", style="Muted.TLabel")
+        self._status = ttk.Label(status_bar, text="No file loaded", style="Muted.TLabel",
+                                 font=themes.data_font(self.root))
         self._status.pack(side="left", padx=12)
 
         # ---- Right control panel (fixed width, packed before preview) ----
@@ -4591,7 +4593,8 @@ class CaptionApp:
         ttk.Label(f, text="Opacity:").grid(row=r, column=0, sticky="w", pady=4)
         op_row = ttk.Frame(f)
         op_row.grid(row=r, column=1, sticky="ew", padx=6)
-        op_lbl = ttk.Label(op_row, width=5, text=f"{self._wm_opacity_var.get()}%")
+        op_lbl = ttk.Label(op_row, width=5, text=f"{self._wm_opacity_var.get()}%",
+                           font=themes.data_font(self.root))
         ttk.Scale(op_row, from_=10, to=100, orient="horizontal",
                   variable=self._wm_opacity_var,
                   command=lambda v: self._wm_opacity_var.set(int(float(v)))).pack(
@@ -5634,7 +5637,7 @@ class CaptionApp:
             ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=4)
             row = ttk.Frame(f)
             row.grid(row=r, column=1, sticky="ew", padx=6)
-            lbl = ttk.Label(row, width=6, text=fmt(var.get()))
+            lbl = ttk.Label(row, width=6, text=fmt(var.get()), font=themes.data_font(self.root))
             ttk.Scale(row, from_=lo, to=hi, orient="horizontal", variable=var).pack(
                 side="left", fill="x", expand=True)
             lbl.pack(side="left", padx=(6, 0))
@@ -6036,7 +6039,8 @@ class CaptionApp:
                 pic.pack()
                 name = os.path.basename(path)
                 lbl = tk.Label(cell, text=name if len(name) <= 20 else name[:18] + "…",
-                               bg=c["bg"], fg=c["fg"], font=(fam, 9), cursor="hand2")
+                               bg=c["bg"], fg=c["fg"], font=themes.data_font(self.root),
+                               cursor="hand2")
                 lbl.pack(anchor="w", pady=(4, 0))
                 tooltip(pic, path)
                 hover_ring(pic, self._hover_color, lambda col=c["panel"]: col)
@@ -10951,7 +10955,8 @@ class CaptionApp:
         self._editor_box.bind("<<Paste>>", lambda _e: self.root.after(10, self._schedule_editor_sync),
                               add="+")
         self._setup_spellcheck(self._editor_box)
-        self._editor_stats = ttk.Label(card, text="", foreground="#888", padding=(6, 0))
+        self._editor_stats = ttk.Label(card, text="", foreground="#888", padding=(6, 0),
+                                       font=themes.data_font(self.root))
         self._editor_stats.grid(row=1, column=0, sticky="w", pady=(6, 0))
 
         # Sidebar
