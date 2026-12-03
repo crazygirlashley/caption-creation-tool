@@ -93,3 +93,21 @@ class ThemeUpgradeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuildBundlesThemesTests(unittest.TestCase):
+    """The release build (packaging/build.spec) lists the built-in themes'
+    files by name: each built-in theme and its background must be listed."""
+
+    def test_every_built_in_background_is_bundled(self):
+        import json
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "packaging", "build.spec"), encoding="utf-8") as fh:
+            spec = fh.read()
+        for name in ("Dark", "Bimbo", "Sissy", "Hypno", "Pink Pill", "Goth", "French Maid"):
+            self.assertIn(f'"{name}.json"', spec, name)
+            with open(os.path.join(root, "themes", f"{name}.json"), encoding="utf-8") as fh:
+                bg = json.load(fh).get("background")
+            if bg:
+                self.assertIn(f'"{bg}"', spec, f"{name}: {bg}")
+                self.assertTrue(os.path.exists(os.path.join(root, "themes", bg)), bg)
